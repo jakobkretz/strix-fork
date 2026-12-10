@@ -82,6 +82,12 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
         "confused deputy",
         "tool invocation",
     ),
+    "account_takeover": (
+        "account takeover",
+        "password reset",
+        "mfa bypass",
+        "2fa bypass",
+    ),
     "argument_injection": ("argument injection", "option injection", "argv"),
     "authentication_jwt": ("authentication", "jwt", "session"),
     "broken_function_level_authorization": (
@@ -98,6 +104,7 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
         "cross origin state",
     ),
     "business_logic": ("business logic", "logic flaw"),
+    "cors_misconfiguration": ("cors", "cross origin resource sharing", "origin reflection"),
     "csrf": ("csrf", "cross site request forgery"),
     "header_injection": ("header injection", "host header", "crlf"),
     "http_request_smuggling": ("request smuggling", "desync"),
