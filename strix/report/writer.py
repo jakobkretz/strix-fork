@@ -70,6 +70,98 @@ def safe_fence(content: str) -> str:
     return "`" * max(3, longest + 1)
 
 
+# Raw HTML starts with ``<`` followed by a tag name, ``/``, ``!`` (comments,
+# CDATA) or ``?`` (processing instructions). Autolinks stay intact.
+_HTML_START_RE = re.compile(r"<(?=[A-Za-z/!?])")
+_AUTOLINK_RE = re.compile(r"<(?:https?|mailto):[^\s<>]*>")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_FENCE_LANG_RE = re.compile(r"^[\w+#.-]{1,32}$")
+
+
+def _escape_html_outside_code_spans(line: str) -> str:
+    out: list[str] = []
+    pos = 0
+    while pos < len(line):
+        tick = line.find("`", pos)
+        prose = line[pos:] if tick == -1 else line[pos:tick]
+        out.append(_escape_html_prose(prose))
+        if tick == -1:
+            break
+        run = _BACKTICK_RUN.match(line, tick)
+        assert run is not None
+        closing = re.compile(r"(?<!`)" + run.group() + r"(?!`)").search(line, run.end())
+        if closing is None:
+            out.append(run.group())
+            pos = run.end()
+            continue
+        out.append(line[tick : closing.end()])
+        pos = closing.end()
+    return "".join(out)
+
+
+def _escape_html_prose(text: str) -> str:
+    parts: list[str] = []
+    pos = 0
+    for link in _AUTOLINK_RE.finditer(text):
+        parts.append(_HTML_START_RE.sub("&lt;", text[pos : link.start()]))
+        parts.append(link.group())
+        pos = link.end()
+    parts.append(_HTML_START_RE.sub("&lt;", text[pos:]))
+    return "".join(parts)
+
+
+def neutralize_html(markdown: str) -> str:
+    """Escape raw HTML in agent-written Markdown, leaving code untouched.
+
+    Finding text quotes the scanned target (attacker-influenced) and is rendered
+    by Markdown viewers, IDE previews and code-scanning UIs, some of which pass
+    raw HTML through. Every ``<`` that would open a tag, comment or processing
+    instruction becomes ``&lt;``. Fenced code blocks and inline code spans are
+    left as they are, since their content already renders literally, and so are
+    autolinks such as ``<https://example.com>``.
+    """
+    out: list[str] = []
+    fence: str | None = None
+    for line in markdown.split("\n"):
+        if fence is not None:
+            out.append(line)
+            stripped = line.strip()
+            if stripped.startswith(fence[0] * len(fence)) and not stripped.strip(fence[0]):
+                fence = None
+            continue
+        opener = _FENCE_OPEN_RE.match(line)
+        if opener and not (opener.group(1)[0] == "`" and "`" in line[opener.end() :]):
+            fence = opener.group(1)
+            out.append(line)
+            continue
+        out.append(_escape_html_outside_code_spans(line))
+    return "\n".join(out)
+
+
+def md_inline(value: object) -> str:
+    """Render ``value`` on one Markdown line.
+
+    Used for the title and the ``**Label:** value`` header fields. Line breaks
+    are collapsed, so a value cannot add its own ``**Severity:**`` line or a
+    heading, and raw HTML is escaped.
+    """
+    return _escape_html_prose(" ".join(str(value).split()))
+
+
+def md_code_span(value: object) -> str:
+    """Wrap ``value`` in an inline code span it cannot close early."""
+    text = " ".join(str(value).split())
+    longest = max((len(m.group()) for m in _BACKTICK_RUN.finditer(text)), default=0)
+    ticks = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{ticks}{pad}{text}{pad}{ticks}"
+
+
+def fence_language(language: str | None) -> str:
+    """Return a code-fence info string, or ``""`` when ``language`` is unsafe."""
+    return language if language and _FENCE_LANG_RE.match(language) else ""
+
+
 def parse_fenced_code(raw: str) -> tuple[str | None, str]:
     """Split an optionally fenced code string into ``(language, code)``.
 
@@ -145,7 +237,7 @@ def write_executive_report(run_dir: Path, final_scan_result: str) -> None:
     with path.open("w", encoding="utf-8") as f:
         f.write("# Security Penetration Test Report\n\n")
         f.write(f"**Generated:** {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}\n\n")
-        f.write(f"{final_scan_result}\n")
+        f.write(f"{neutralize_html(final_scan_result)}\n")
     logger.info("Saved final penetration test report to: %s", path)
 
 
@@ -250,10 +342,10 @@ def atomic_write_text(path: Path, payload: str) -> None:
 
 def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PLR0915
     lines: list[str] = [
-        f"# {report.get('title', 'Untitled Vulnerability')}\n",
-        f"**ID:** {report.get('id', 'unknown')}",
-        f"**Severity:** {report.get('severity', 'unknown').upper()}",
-        f"**Found:** {report.get('timestamp', 'unknown')}",
+        f"# {md_inline(report.get('title') or 'Untitled Vulnerability')}\n",
+        f"**ID:** {md_inline(report.get('id', 'unknown'))}",
+        f"**Severity:** {md_inline(str(report.get('severity', 'unknown')).upper())}",
+        f"**Found:** {md_inline(report.get('timestamp', 'unknown'))}",
     ]
 
     dep_meta = report.get("dependency_metadata") or {}
@@ -288,7 +380,7 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
         metadata.append(("Fix Effort", str(report["fix_effort"]).title()))
     for label, value in metadata:
         if value:
-            lines.append(f"**{label}:** {value}")
+            lines.append(f"**{label}:** {md_inline(value)}")
 
     lines.append("")
     lines.append("## Description\n")
@@ -337,7 +429,7 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
             lines.append("")
         if report.get("poc_script_code"):
             language, code = parse_fenced_code(str(report["poc_script_code"]))
-            fence_lang = language or guess_language_name(code)
+            fence_lang = fence_language(language or guess_language_name(code))
             fence = safe_fence(code)
             lines.append(f"{fence}{fence_lang}")
             lines.append(code)
@@ -351,12 +443,13 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
             line_ref = ""
             if loc.get("start_line") is not None:
                 if loc.get("end_line") and loc["end_line"] != loc["start_line"]:
-                    line_ref = f" (lines {loc['start_line']}-{loc['end_line']})"
+                    start, end = md_inline(loc["start_line"]), md_inline(loc["end_line"])
+                    line_ref = f" (lines {start}-{end})"
                 else:
-                    line_ref = f" (line {loc['start_line']})"
-            lines.append(f"**Location {i + 1}:** `{file_ref}`{line_ref}")
+                    line_ref = f" (line {md_inline(loc['start_line'])})"
+            lines.append(f"**Location {i + 1}:** {md_code_span(file_ref)}{line_ref}")
             if loc.get("label"):
-                lines.append(f"  {loc['label']}")
+                lines.append(f"  {md_inline(loc['label'])}")
             if loc.get("snippet"):
                 snippet = str(loc["snippet"])
                 fence = safe_fence(snippet)
@@ -365,12 +458,12 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
                 lines.append(f"  {fence}")
             if loc.get("fix_before") or loc.get("fix_after"):
                 lines.append("\n  **Suggested Fix:**")
-                lines.append("```diff")
-                if loc.get("fix_before"):
-                    lines.extend(f"- {ln}" for ln in str(loc["fix_before"]).splitlines())
-                if loc.get("fix_after"):
-                    lines.extend(f"+ {ln}" for ln in str(loc["fix_after"]).splitlines())
-                lines.append("```")
+                diff = [f"- {ln}" for ln in str(loc.get("fix_before") or "").splitlines()]
+                diff += [f"+ {ln}" for ln in str(loc.get("fix_after") or "").splitlines()]
+                diff_fence = safe_fence("\n".join(diff))
+                lines.append(f"{diff_fence}diff")
+                lines.extend(diff)
+                lines.append(diff_fence)
             lines.append("")
 
     if report.get("remediation_steps"):
@@ -390,7 +483,7 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
 
     lines.extend(render_update_history(report.get("update_history")))
 
-    return "\n".join(lines)
+    return neutralize_html("\n".join(lines))
 
 
 def render_update_history(history: Any) -> list[str]:
