@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
+import os
+
+
+# LiteLLM downloads its model price table from GitHub at import time unless this
+# is set. The live table changes under the suite (models move between providers),
+# which broke pricing assertions and once routed a cost lookup to a provider whose
+# auth starts an interactive device login. The bundled table is pinned by the lock
+# file. Set before anything imports litellm.
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
 import pytest
 
 from strix.interface.tui import approval_history
