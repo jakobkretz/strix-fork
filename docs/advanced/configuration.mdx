@@ -203,6 +203,10 @@ affecting the agents that do the actual testing.
   Authentication token for `STRIX_OAST_SERVER`. Placed only in the sandbox, never in the prompt or `run.json`.
 </ParamField>
 
+<ParamField path="STRIX_UPDATE_REQUIRE_CHECKSUM" default="false" type="boolean">
+  Standalone binary only. When `1`, `true`, `yes`, or `on`, a self-update is aborted if GitHub publishes no sha256 digest for the release asset. By default a missing digest only prints a warning and the update proceeds; a digest that does not match always aborts the update.
+</ParamField>
+
 <ParamField path="STRIX_TELEMETRY" default="1" type="string">
   Telemetry toggle. Set to `0`, `false`, `no`, or `off` to disable telemetry (PostHog, Scarf, OTEL).
 </ParamField>
