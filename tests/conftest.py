@@ -11,6 +11,10 @@ import os
 # auth starts an interactive device login. The bundled table is pinned by the lock
 # file. Set before anything imports litellm.
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+# Never send real telemetry from the suite. Reporting tests call the scarf and
+# posthog senders; with telemetry on they POST to the live endpoints, and a
+# stalled TLS read there hung the run. Telemetry tests set their own value.
+os.environ.setdefault("STRIX_TELEMETRY", "false")
 
 import pytest
 
