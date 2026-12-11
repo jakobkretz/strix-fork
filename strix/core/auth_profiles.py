@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 AUTH_DIR_SANDBOX_PATH = "/workspace/.strix/auth"
 AUTH_PROFILES_SANDBOX_PATH = f"{AUTH_DIR_SANDBOX_PATH}/profiles.json"
 TOTP_HELPER_SANDBOX_PATH = f"{AUTH_DIR_SANDBOX_PATH}/totp.py"
+SESSION_CHECK_SANDBOX_PATH = f"{AUTH_DIR_SANDBOX_PATH}/check_session.py"
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _MAX_PROFILES = 20
@@ -54,6 +55,11 @@ class AuthProfile(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict, repr=False)
     cookies: dict[str, str] = Field(default_factory=dict, repr=False)
     notes: str = Field(default="", max_length=_MAX_FIELD_CHARS)
+    # Optional liveness probe: a page only a logged-in user of this profile sees.
+    session_check_url: str = ""
+    session_check_status: int | None = Field(default=None, ge=100, le=599)
+    session_check_contains: str = ""
+    session_check_absent: str = ""
 
     @model_validator(mode="after")
     def _validate(self) -> AuthProfile:
@@ -62,11 +68,28 @@ class AuthProfile(BaseModel):
                 "name must be 1-64 characters of letters, digits, '_', '.' or '-', "
                 "starting with a letter or digit"
             )
-        for field in ("role", "login_url", "username"):
+        for field in (
+            "role",
+            "login_url",
+            "username",
+            "session_check_url",
+            "session_check_contains",
+            "session_check_absent",
+        ):
             value = getattr(self, field)
             if len(value) > _MAX_FIELD_CHARS:
                 raise ValueError(f"{field} is longer than {_MAX_FIELD_CHARS} characters")
             _single_line(value, field)
+        if self.session_check_url and not self.session_check_url.startswith(
+            ("http://", "https://")
+        ):
+            raise ValueError("session_check_url must start with http:// or https://")
+        if not self.session_check_url and (
+            self.session_check_status is not None
+            or self.session_check_contains
+            or self.session_check_absent
+        ):
+            raise ValueError("session_check_* settings need session_check_url")
         if self.password and self.password_env:
             raise ValueError("set either password or password_env, not both")
         if self.totp_secret and self.totp_secret_env:
@@ -120,6 +143,7 @@ class AuthProfile(BaseModel):
             "header_names": sorted(self.headers),
             "cookie_names": sorted(self.cookies),
             "notes": self.notes,
+            "session_check_url": self.session_check_url,
         }
 
 
@@ -234,6 +258,120 @@ if __name__ == "__main__":
 '''
 
 
+_SESSION_CHECK_HELPER = '''\
+"""Tell whether a session for an auth profile is still logged in.
+
+usage: python3 check_session.py <profile-name> [--cookie "k=v; k2=v2"] [--header "Name: value"]...
+                                 [--insecure]
+
+Without --cookie/--header the profile's own static cookies and headers are sent.
+Pass the session you are actually using (for example the cookies you got after
+logging in) to check that one. Redirects are not followed: a redirect, 401 or 403
+means the session is gone. Prints AUTHENTICATED or UNAUTHENTICATED with the
+reason; exit code 0, 1, or 2 on usage/network errors.
+"""
+
+import argparse
+import json
+import ssl
+import sys
+import urllib.error
+import urllib.request
+
+PROFILES = "{profiles_path}"
+LOGIN_HINTS = ("login", "signin", "sign-in", "sign_in", "auth", "sso")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _verdict(profile, status, location, body):
+    expected = profile.get("session_check_status")
+    contains = profile.get("session_check_contains") or ""
+    absent = profile.get("session_check_absent") or ""
+    if expected is not None and status != expected:
+        return False, f"status {{status}}, expected {{expected}}"
+    if expected is None:
+        if status in (401, 403):
+            return False, f"status {{status}}"
+        if 300 <= status < 400:
+            hint = " (login page)" if any(h in location.lower() for h in LOGIN_HINTS) else ""
+            return False, f"redirect {{status}} to {{location or '?'}}{{hint}}"
+        if status >= 400:
+            return False, f"status {{status}}"
+    if contains and contains not in body:
+        return False, f"page does not contain {{contains!r}}"
+    if absent and absent in body:
+        return False, f"page contains {{absent!r}}"
+    return True, f"status {{status}}"
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Check an auth profile's session.")
+    parser.add_argument("profile")
+    parser.add_argument("--cookie", default=None, help="Cookie header value to send")
+    parser.add_argument("--header", action="append", default=[], help="'Name: value'")
+    parser.add_argument("--insecure", action="store_true", help="skip TLS verification")
+    args = parser.parse_args()
+
+    with open(PROFILES, encoding="utf-8") as handle:
+        profiles = {{entry["name"]: entry for entry in json.load(handle)["profiles"]}}
+    profile = profiles.get(args.profile)
+    if profile is None:
+        print(f"unknown profile: {{args.profile}} (known: {{', '.join(sorted(profiles))}})")
+        sys.exit(2)
+    url = profile.get("session_check_url")
+    if not url:
+        print(f"profile {{args.profile}} has no session_check_url")
+        sys.exit(2)
+
+    headers = {{}}
+    if args.cookie is None and args.header == []:
+        headers.update(profile.get("headers") or {{}})
+        cookies = profile.get("cookies") or {{}}
+        if cookies:
+            headers["Cookie"] = "; ".join(f"{{k}}={{v}}" for k, v in cookies.items())
+    if args.cookie:
+        headers["Cookie"] = args.cookie
+    for raw in args.header:
+        name, sep, value = raw.partition(":")
+        if not sep:
+            print(f"bad --header {{raw!r}}, expected 'Name: value'")
+            sys.exit(2)
+        headers[name.strip()] = value.strip()
+
+    context = ssl._create_unverified_context() if args.insecure else ssl.create_default_context()
+    opener = urllib.request.build_opener(
+        _NoRedirect(), urllib.request.HTTPSHandler(context=context)
+    )
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with opener.open(request, timeout=20) as response:
+            status, location = response.status, response.headers.get("Location", "")
+            body = response.read(1_000_000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        status, location = error.code, error.headers.get("Location", "") if error.headers else ""
+        body = error.read(1_000_000).decode("utf-8", "replace")
+    except (urllib.error.URLError, OSError) as error:
+        print(f"ERROR: request to {{url}} failed: {{error}}")
+        sys.exit(2)
+
+    ok, reason = _verdict(profile, status, location, body)
+    print(f"{{'AUTHENTICATED' if ok else 'UNAUTHENTICATED'}}: {{args.profile}} ({{reason}})")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def session_check_helper_source(profiles_path: str = AUTH_PROFILES_SANDBOX_PATH) -> str:
+    return _SESSION_CHECK_HELPER.format(profiles_path=profiles_path)
+
+
 def auth_profile_sandbox_files(profiles: list[AuthProfile]) -> list[dict[str, Any]]:
     """``extra_files`` entries that place the full profiles in the sandbox."""
     if not profiles:
@@ -258,7 +396,39 @@ def auth_profile_sandbox_files(profiles: list[AuthProfile]) -> list[dict[str, An
                 ),
             }
         )
+    if any(profile.session_check_url for profile in profiles):
+        files.append(
+            {
+                "workspace_path": SESSION_CHECK_SANDBOX_PATH,
+                "content": session_check_helper_source().encode("utf-8"),
+            }
+        )
     return files
+
+
+def _profile_lines(entry: dict[str, Any]) -> list[str]:
+    details = [f"role: {entry.get('role') or 'unspecified'}"]
+    if entry.get("username"):
+        details.append(f"username: {entry['username']}")
+    if entry.get("login_url"):
+        details.append(f"login: {entry['login_url']}")
+    credentials = []
+    if entry.get("has_password"):
+        credentials.append("password")
+    if entry.get("has_totp"):
+        credentials.append("TOTP")
+    if entry.get("header_names"):
+        credentials.append("headers " + ", ".join(entry["header_names"]))
+    if entry.get("cookie_names"):
+        credentials.append("cookies " + ", ".join(entry["cookie_names"]))
+    if credentials:
+        details.append("credentials: " + "; ".join(credentials))
+    lines = [f"- {entry['name']} ({'; '.join(details)})"]
+    if entry.get("notes"):
+        notes = " ".join(str(entry["notes"]).split())
+        notes = "".join(char for char in notes if ord(char) >= 0x20 and ord(char) != 0x7F)
+        lines.append(f"  notes: {notes}")
+    return lines
 
 
 def render_auth_profiles_section(summaries: list[dict[str, Any]] | None) -> list[str]:
@@ -268,27 +438,7 @@ def render_auth_profiles_section(summaries: list[dict[str, Any]] | None) -> list
         return []
     lines = ["\n\nTest Accounts (Auth Profiles):"]
     for entry in usable:
-        details = [f"role: {entry.get('role') or 'unspecified'}"]
-        if entry.get("username"):
-            details.append(f"username: {entry['username']}")
-        if entry.get("login_url"):
-            details.append(f"login: {entry['login_url']}")
-        credentials = []
-        if entry.get("has_password"):
-            credentials.append("password")
-        if entry.get("has_totp"):
-            credentials.append("TOTP")
-        if entry.get("header_names"):
-            credentials.append("headers " + ", ".join(entry["header_names"]))
-        if entry.get("cookie_names"):
-            credentials.append("cookies " + ", ".join(entry["cookie_names"]))
-        if credentials:
-            details.append("credentials: " + "; ".join(credentials))
-        lines.append(f"- {entry['name']} ({'; '.join(details)})")
-        if entry.get("notes"):
-            notes = " ".join(str(entry["notes"]).split())
-            notes = "".join(char for char in notes if ord(char) >= 0x20 and ord(char) != 0x7F)
-            lines.append(f"  notes: {notes}")
+        lines.extend(_profile_lines(entry))
     lines.append(
         f"- Secrets for these accounts are in {AUTH_PROFILES_SANDBOX_PATH} "
         "(JSON, one entry per profile name). Read them from there when you log in "
@@ -298,6 +448,20 @@ def render_auth_profiles_section(summaries: list[dict[str, Any]] | None) -> list
         lines.append(
             f"- For a current TOTP code run: python3 {TOTP_HELPER_SANDBOX_PATH} <profile-name>"
         )
+    checked = [entry["name"] for entry in usable if entry.get("session_check_url")]
+    if checked:
+        lines.append(
+            f"- To confirm a session is still logged in run: python3 {SESSION_CHECK_SANDBOX_PATH} "
+            '<profile-name> [--cookie "<the cookies you are using>"] '
+            f"(available for: {', '.join(checked)}). It prints AUTHENTICATED or UNAUTHENTICATED."
+        )
+    lines.append(
+        "- Sessions expire during long scans. A redirect to a login page, a 401/403 on a "
+        "request that worked before, or a login form in a response means the session is "
+        "gone, not that the target is safe. Re-authenticate and repeat the request before "
+        "you conclude a test is negative, and check the session again before reporting "
+        "that an authenticated endpoint is not vulnerable."
+    )
     if len(usable) > 1:
         lines.append(
             "- Several roles are provided. Test authorization across them: replay each "
