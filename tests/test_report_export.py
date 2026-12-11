@@ -120,3 +120,25 @@ def test_cli_unknown_run_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.chdir(tmp_path)
     assert run_report(["nope"]) == 1
     assert run_report([]) == 1
+
+
+def test_corrupt_findings_file_fails_instead_of_empty_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir = _make_run(tmp_path)
+    (run_dir / "vulnerabilities.json").write_text("[{broken", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    assert run_report([str(run_dir), "--format", "html", "-o", str(tmp_path / "r.html")]) == 1
+    assert "not valid JSON" in capsys.readouterr().err
+    assert not (tmp_path / "r.html").exists()
+
+
+def test_unwritable_output_is_an_error_not_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir = _make_run(tmp_path)
+    target = tmp_path / "missing-dir" / "r.html"
+
+    assert run_report([str(run_dir), "--format", "html", "-o", str(target)]) == 1
+    assert "Could not write the report" in capsys.readouterr().err

@@ -9,6 +9,7 @@ import pytest
 from agents.tool_context import ToolContext
 
 from strix.agents import factory
+from strix.agents.prompt import render_system_prompt
 from strix.report.attack_chains import (
     build_attack_chain_document,
     render_attack_chains_markdown,
@@ -208,3 +209,21 @@ def test_only_the_root_agent_gets_chain_tools() -> None:
     child = {tool.name for tool in factory.build_strix_agent(is_root=False).tools}
     assert {"record_attack_chain", "list_attack_chains"} <= root
     assert not {"record_attack_chain", "list_attack_chains"} & child
+
+
+def test_chain_without_surviving_findings_does_not_escalate() -> None:
+    chains = [{**_chain(report_ids=["vuln-0098", "vuln-0099"]), "id": "chain-001"}]
+    (chain,) = build_attack_chain_document(chains, _REPORTS)["chains"]
+    assert chain["escalates"] is False
+
+
+def test_corrupt_ledger_is_kept_aside(tmp_path: Path) -> None:
+    (tmp_path / "attack_chains.json").write_text("{not json", encoding="utf-8")
+    ledger.hydrate_attack_chains(tmp_path)
+    assert ledger.get_attack_chains() == []
+    assert (tmp_path / "attack_chains.json.corrupt").read_text(encoding="utf-8") == "{not json"
+
+
+def test_attack_chain_rule_only_in_root_prompt() -> None:
+    assert "record_attack_chain" in render_system_prompt(is_root=True)
+    assert "record_attack_chain" not in render_system_prompt(is_root=False)

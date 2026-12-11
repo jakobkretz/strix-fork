@@ -47,7 +47,15 @@ def configure_retest_ledger(state_dir: Path | None, finding_ids: list[str]) -> N
         try:
             data: Any = json.loads(_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
-            logger.exception("retest results at %s are unreadable; starting empty", _path)
+            # Keep the unreadable file: the next save would otherwise overwrite it.
+            aside = _path.with_name(_path.name + ".corrupt")
+            try:
+                _path.replace(aside)
+            except OSError:
+                aside = _path
+            logger.exception(
+                "retest results at %s are unreadable; kept as %s, starting empty", _path, aside
+            )
             return
         for key, value in (as_mapping(data) or {}).items():
             entry = as_mapping(value)

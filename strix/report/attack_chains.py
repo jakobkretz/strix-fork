@@ -109,7 +109,8 @@ def build_attack_chain_document(
             {
                 **chain,
                 "findings": links,
-                "escalates": chain_rank > highest,
+                # With no surviving linked finding there is nothing to escalate from.
+                "escalates": highest >= 0 and chain_rank > highest,
             }
         )
     order = {name: rank for rank, name in enumerate(CHAIN_SEVERITIES)}

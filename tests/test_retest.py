@@ -269,3 +269,10 @@ def test_cli_retest_without_any_target_fails(
     monkeypatch.setattr(sys, "argv", ["strix", "-n", "--retest", str(findings)])
     with pytest.raises(SystemExit):
         parse_arguments()
+
+
+def test_corrupt_retest_ledger_is_kept_aside(tmp_path: Path) -> None:
+    (tmp_path / "retest_results.json").write_text("{not json", encoding="utf-8")
+    ledger.configure_retest_ledger(tmp_path, ["vuln-0001"])
+    assert ledger.get_retest_results() == {}
+    assert (tmp_path / "retest_results.json.corrupt").read_text(encoding="utf-8") == "{not json"

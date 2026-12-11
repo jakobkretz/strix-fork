@@ -787,17 +787,45 @@ def _do_delete(
     }
 
 
-_AFFECTED_LOCATION_FIELDS = ("title", "endpoint", "method", "target", "evidence")
+_AFFECTED_LOCATION_FIELDS = (
+    "title",
+    "severity",
+    "cvss",
+    "endpoint",
+    "method",
+    "target",
+    "evidence",
+)
 _MAX_AFFECTED_LOCATIONS = 50
 
 
 def _location_key(location: dict[str, Any]) -> tuple[str, str, str]:
-    endpoint = str(location.get("endpoint") or "").strip().lower().split("?", 1)[0]
+    from strix.report.dedupe import normalize_endpoint
+
     return (
         str(location.get("method") or "").strip().upper(),
-        endpoint.rstrip("/"),
+        normalize_endpoint(location.get("endpoint")),
         str(location.get("target") or "").strip().lower().rstrip("/"),
     )
+
+
+def _merge_refusal(existing: dict[str, Any], report_fields: dict[str, Any]) -> str | None:
+    """Why the candidate must stay its own finding instead of merging, or ``None``."""
+    if str(existing.get("finding_class") or "dynamic") != "dynamic":
+        # Merging is for one flaw seen at several endpoints; a dependency or other
+        # class of finding keeps its own report.
+        return "only dynamic findings take affected locations"
+    if len(as_list(existing.get("affected_locations"))) >= _MAX_AFFECTED_LOCATIONS:
+        return f"the report already lists {_MAX_AFFECTED_LOCATIONS} locations"
+    ours = _SEVERITY_ORDER.get(str(report_fields.get("severity") or "").lower())
+    theirs = _SEVERITY_ORDER.get(str(existing.get("severity") or "").lower())
+    if ours is None or theirs is None:
+        return "the severity of one of the two findings is unknown"
+    if ours < theirs:
+        # A worse location must stay visible at its own severity, not inside a
+        # milder finding.
+        return "the new location is more severe than the existing finding"
+    return None
 
 
 def _merge_affected_location(
@@ -819,17 +847,17 @@ def _merge_affected_location(
         (r for r in report_state.get_existing_vulnerabilities() if r.get("id") == report_id),
         None,
     )
-    if existing is None:
-        return None
-    if str(existing.get("finding_class") or "dynamic") != "dynamic":
-        # Merging is for one flaw seen at several endpoints; a dependency or other
-        # class of finding keeps its own report.
+    refusal = (
+        "the report no longer exists"
+        if existing is None
+        else _merge_refusal(existing, report_fields)
+    )
+    if existing is None or refusal is not None:
+        logger.info("Same-root-cause verdict for %s not merged: %s", report_id, refusal)
         return None
     locations = [
         loc for raw in as_list(existing.get("affected_locations")) if (loc := as_mapping(raw))
     ]
-    if len(locations) >= _MAX_AFFECTED_LOCATIONS:
-        return None
 
     location: dict[str, Any] = {
         key: report_fields[key] for key in _AFFECTED_LOCATION_FIELDS if report_fields.get(key)
@@ -866,6 +894,7 @@ def _merge_affected_location(
         updated_by_agent_name=agent_name,
     )
     if updated is None:
+        logger.warning("Merging into %s changed nothing; filing as a new finding", report_id)
         return None
     return {
         "success": True,
@@ -1055,6 +1084,7 @@ async def _do_create(
             "poc_script_code": poc_script_code,
             "endpoint": endpoint,
             "method": method,
+            "cve": cve,
         }
         report_fields: dict[str, Any] = {
             "title": title,
@@ -1213,12 +1243,14 @@ async def create_vulnerability_report(
       consequence. When evidence is incomplete, lower the metric or
       continue validation; never choose a higher value "to be safe."
 
-    Automatic LLM-based **deduplication** rejects reports that describe
-    the same root cause on the same asset as an existing report. If you
-    get a ``duplicate_of`` response, do NOT retry — move on to other
-    areas. When you have learned something a filed finding does not yet
-    carry, revise that finding with ``update_vulnerability_report``
-    instead of filing this report again.
+    Automatic LLM-based **deduplication** rejects a report that duplicates
+    an existing finding at the same location (``duplicate_of``): do NOT
+    retry, move on to other areas. The same root cause at another
+    endpoint is merged into that finding as an affected location
+    (``merged_into``): that is a success, do not file it again. When you
+    have learned something a filed finding does not yet carry, revise that
+    finding with ``update_vulnerability_report`` instead of filing this
+    report again.
 
     **Counterevidence pass (required before filing)**: actively build the
     strongest case that this finding is NOT exploitable, or less severe

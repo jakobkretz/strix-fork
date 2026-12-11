@@ -67,23 +67,23 @@ def _mock_judge(monkeypatch: pytest.MonkeyPatch, decision: dict[str, Any]) -> As
     return model
 
 
-async def _file_finding() -> dict[str, Any]:
-    return await _do_create(
-        title="New finding",
-        description="The endpoint reflects unencoded input.",
-        impact="The reflected script executes in a victim's browser.",
-        target="https://example.invalid",
-        technical_analysis="Input is interpolated into HTML without encoding.",
-        poc_description="Open the endpoint with the reflected parameter.",
-        poc_script_code="print('synthetic reproduction')",
-        remediation_steps="Encode output for its HTML context.",
-        evidence="The synthetic response contains the unencoded parameter.",
-        assumptions="A victim follows the crafted link.",
-        counterevidence="No encoding or content security policy is present.",
-        confidence="high",
-        severity_change_conditions="A strict content security policy would lower the impact.",
-        fix_effort="low",
-        cvss_breakdown={
+async def _file_finding(**overrides: Any) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "title": "New finding",
+        "description": "The endpoint reflects unencoded input.",
+        "impact": "The reflected script executes in a victim's browser.",
+        "target": "https://example.invalid",
+        "technical_analysis": "Input is interpolated into HTML without encoding.",
+        "poc_description": "Open the endpoint with the reflected parameter.",
+        "poc_script_code": "print('synthetic reproduction')",
+        "remediation_steps": "Encode output for its HTML context.",
+        "evidence": "The synthetic response contains the unencoded parameter.",
+        "assumptions": "A victim follows the crafted link.",
+        "counterevidence": "No encoding or content security policy is present.",
+        "confidence": "high",
+        "severity_change_conditions": "A strict content security policy would lower the impact.",
+        "fix_effort": "low",
+        "cvss_breakdown": {
             "attack_vector": "N",
             "attack_complexity": "L",
             "privileges_required": "N",
@@ -93,12 +93,14 @@ async def _file_finding() -> dict[str, Any]:
             "integrity": "L",
             "availability": "N",
         },
-        endpoint="/search",
-        method="GET",
-        cve=None,
-        cwe="CWE-79",
-        code_locations=None,
-    )
+        "endpoint": "/search",
+        "method": "GET",
+        "cve": None,
+        "cwe": "CWE-79",
+        "code_locations": None,
+    }
+    fields.update(overrides)
+    return await _do_create(**fields)
 
 
 @pytest.mark.parametrize("value", ["false", "true", 0, 1, None, [], {}])
@@ -310,6 +312,7 @@ async def test_low_confidence_same_root_cause_is_a_new_finding(
 async def test_same_root_cause_adds_affected_location(
     report_state: ReportState, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    report_state.vulnerability_reports[0]["severity"] = "high"
     _mock_judge(
         monkeypatch, {"is_duplicate": False, "same_root_cause": True, "duplicate_id": "vuln-0001"}
     )
@@ -327,6 +330,7 @@ async def test_same_root_cause_adds_affected_location(
     assert len(saved) == 1
     locations = saved[0]["affected_locations"]
     assert [(loc["method"], loc["endpoint"]) for loc in locations] == [("GET", "/search")]
+    assert locations[0]["severity"] == "medium"
     assert saved[0]["update_history"][0]["fields"] == ["affected_locations"]
     md = (report_state.get_run_dir() / "vulnerabilities" / "vuln-0001.md").read_text()
     assert "## Affected Locations" in md
@@ -437,3 +441,78 @@ async def test_full_report_files_new_finding_instead_of_merging(
     assert "merged_into" not in result
     saved = json.loads((report_state.get_run_dir() / "vulnerabilities.json").read_text())
     assert len(saved) == 2
+
+
+async def test_more_severe_location_stays_its_own_finding(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The fixture's existing finding is LOW; the new one rates MEDIUM.
+    _mock_judge(
+        monkeypatch, {"is_duplicate": False, "same_root_cause": True, "duplicate_id": "vuln-0001"}
+    )
+
+    result = await _file_finding()
+
+    assert "merged_into" not in result
+    saved = json.loads((report_state.get_run_dir() / "vulnerabilities.json").read_text())
+    assert [r["severity"] for r in saved] == ["low", "medium"]
+
+
+async def test_dynamic_finding_cve_reaches_the_guard(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    report_state.vulnerability_reports[0].update(severity="high", cve="CVE-2024-0001")
+    _mock_judge(
+        monkeypatch, {"is_duplicate": False, "same_root_cause": True, "duplicate_id": "vuln-0001"}
+    )
+
+    with caplog.at_level("WARNING", logger="strix.report.dedupe"):
+        result = await _file_finding(cve="CVE-2024-0002")
+
+    assert "merged_into" not in result
+    assert "different CVE" in caplog.text
+
+
+@pytest.mark.parametrize("raw", ["NaN", "Infinity", "-Infinity", "7"])
+def test_confidence_is_finite_and_clamped(raw: str) -> None:
+    parsed = dedupe._parse_dedupe_response(
+        '{"is_duplicate": true, "duplicate_id": "v", "confidence": ' + raw + "}"
+    )
+    assert 0.0 <= parsed["confidence"] <= 1.0
+    if raw in {"NaN", "Infinity", "-Infinity"}:
+        assert parsed["confidence"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("/", "/"), ("/A/b/?x=1#f", "/a/b"), ("", ""), (None, ""), ("/a#frag", "/a")],
+)
+def test_normalize_endpoint(raw: object, expected: str) -> None:
+    assert dedupe.normalize_endpoint(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("existing", "fields", "reason"),
+    [
+        ({"severity": "high"}, {"severity": "high"}, None),
+        ({"severity": "high"}, {"severity": "low"}, None),
+        ({"severity": "low"}, {"severity": "critical"}, "more severe"),
+        ({"severity": "high", "finding_class": "dependency_cve"}, {"severity": "low"}, "dynamic"),
+        ({"severity": "weird"}, {"severity": "low"}, "unknown"),
+        ({"severity": "high"}, {"severity": ""}, "unknown"),
+        (
+            {"severity": "high", "affected_locations": [{}] * 50},
+            {"severity": "low"},
+            "already lists 50",
+        ),
+    ],
+)
+def test_merge_refusal(
+    existing: dict[str, Any], fields: dict[str, Any], reason: str | None
+) -> None:
+    refusal = reporting_tool._merge_refusal(existing, fields)
+    if reason is None:
+        assert refusal is None
+    else:
+        assert refusal is not None
+        assert reason in refusal

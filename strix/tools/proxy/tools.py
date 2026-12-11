@@ -584,9 +584,10 @@ async def target_health(
     """Check whether targets are rate limiting, failing under load, or behind a WAF.
 
     Reads the newest ``window`` proxied responses (per ``host`` if given),
-    counts 429 / 5xx / 403 / 406 per host, inspects a few blocked responses
+    counts 429 / 502-504 / 403 / 406 per host, inspects a few blocked responses
     for WAF signatures (Cloudflare, Akamai, AWS WAF, Imperva, F5, Sucuri,
-    Azure, ModSecurity, Fastly) and ``Retry-After``, and says what to do.
+    Azure, ModSecurity) and ``Retry-After``, and says what to do. Back-off
+    advice stays within the scan's ``--rate-limit``.
 
     Call it after a burst of fuzzing or scanning, whenever responses start
     to look uniform (same 403 page, empty 503s, timeouts), and before you

@@ -53,8 +53,12 @@ _CACHE_PATH = Path.home() / ".strix" / "update-check.json"
 _background_thread: threading.Thread | None = None
 
 
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _is_disabled() -> bool:
-    return bool(os.environ.get("STRIX_NO_UPDATE_CHECK")) or any(
+    return _env_flag("STRIX_NO_UPDATE_CHECK") or any(
         os.environ.get(key)
         for key in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "BUILDKITE", "CIRCLECI")
     )
@@ -137,7 +141,7 @@ def _fetch_asset_digest(version: str, filename: str) -> str | None:
             if asset.get("name") == filename:
                 digest = asset.get("digest") or ""
                 value = digest.removeprefix("sha256:").lower()
-                if digest.startswith("sha256:") and _SHA256_RE.match(value):
+                if digest.startswith("sha256:") and _SHA256_RE.fullmatch(value):
                     return value
     except Exception:  # noqa: BLE001
         logger.debug("release asset digest lookup failed", exc_info=True)
@@ -322,7 +326,7 @@ def _release_target() -> str | None:
 
 
 def _checksum_required() -> bool:
-    return os.environ.get(REQUIRE_CHECKSUM_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+    return _env_flag(REQUIRE_CHECKSUM_ENV)
 
 
 def _download_and_replace(version: str, target: str, console: Console) -> bool:
@@ -411,7 +415,7 @@ def self_update(console: Console | None = None, version: str | None = None) -> b
         return False
 
     latest = version or _fetch_latest_version()
-    if not latest or not _VERSION_RE.match(latest):
+    if not latest or not _VERSION_RE.fullmatch(latest):
         console.print(
             f"[bold red]Refusing to update to an invalid version:[/] {latest!r}"
             if latest

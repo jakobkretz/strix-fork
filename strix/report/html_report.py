@@ -61,11 +61,26 @@ def _markdown() -> MarkdownIt:
     return MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table")
 
 
+class ReportDataError(RuntimeError):
+    """A run file exists but cannot be read, so a report would be wrong."""
+
+
 def _load_json(path: Path, default: Any) -> Any:
+    """Parse ``path``; a missing file gives ``default``.
+
+    An unreadable or corrupt file raises instead: rendering it as empty would
+    show "No findings were recorded" for a run that has findings.
+    """
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return default
+    except OSError as exc:
+        raise ReportDataError(f"{path} could not be read: {exc}") from exc
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ReportDataError(f"{path} is not valid JSON: {exc}") from exc
 
 
 def _severity(value: Any) -> str:

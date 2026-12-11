@@ -225,7 +225,8 @@ Strix Cloud:
         help="Ceiling on requests per second against the targets, for fragile or "
         "production systems. Every agent is told the limit together with the matching "
         "flags for ffuf, nuclei, httpx, katana, sqlmap, and scripts. Agents also check "
-        "target health (429, 503, WAF blocks) and back off on their own.",
+        "target health (429, 503, WAF blocks) and back off on their own. Advisory: "
+        "agents follow it, the proxy does not enforce it.",
     )
 
     parser.add_argument(
