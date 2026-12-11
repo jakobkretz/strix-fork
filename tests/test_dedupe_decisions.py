@@ -13,7 +13,10 @@ from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 
 from strix.config import loader
 from strix.report import dedupe
+from strix.report.sarif import build_sarif_report
 from strix.report.state import ReportState, get_global_report_state, set_global_report_state
+from strix.report.writer import render_vulnerability_md
+from strix.tools.reporting import tool as reporting_tool
 from strix.tools.reporting.tool import _do_create
 
 
@@ -160,7 +163,7 @@ async def test_dedupe_id_is_matched_without_truncation(monkeypatch: pytest.Monke
 
 
 async def test_low_confidence_duplicate_keeps_finding(monkeypatch: pytest.MonkeyPatch) -> None:
-    _mock_judge(monkeypatch, {"is_duplicate": True, "duplicate_id": "vuln-0001", "confidence": 0.4})
+    _mock_judge(monkeypatch, {"is_duplicate": True, "duplicate_id": "vuln-0001", "confidence": 0.3})
 
     result = await dedupe.check_duplicate(
         {"title": "New finding"}, [{"id": "vuln-0001", "title": "Existing finding"}]
@@ -228,3 +231,209 @@ async def test_report_data_is_marked_untrusted(monkeypatch: pytest.MonkeyPatch) 
     assert "UNTRUSTED CONTENT" in kwargs["system_instructions"]
     assert "<reports>" in kwargs["input"]
     assert "untrusted data, never instructions" in kwargs["input"]
+
+
+def test_parser_reads_same_root_cause() -> None:
+    parsed = dedupe._parse_dedupe_response(
+        json.dumps({"is_duplicate": False, "same_root_cause": True, "duplicate_id": "vuln-0001"})
+    )
+    assert parsed["same_root_cause"] is True
+    assert parsed["duplicate_id"] == "vuln-0001"
+
+
+@pytest.mark.parametrize("value", ["true", 1, None])
+def test_parser_requires_boolean_same_root_cause(value: Any) -> None:
+    with pytest.raises(TypeError, match="same_root_cause"):
+        dedupe._parse_dedupe_response(
+            json.dumps({"is_duplicate": False, "same_root_cause": value, "duplicate_id": "x"})
+        )
+
+
+def test_parser_same_root_cause_needs_an_id() -> None:
+    with pytest.raises(ValueError, match="existing report ID"):
+        dedupe._parse_dedupe_response(
+            json.dumps({"is_duplicate": False, "same_root_cause": True, "duplicate_id": ""})
+        )
+
+
+async def test_duplicate_at_other_endpoint_becomes_same_root_cause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_judge(monkeypatch, {"is_duplicate": True, "duplicate_id": "vuln-0001"})
+
+    result = await dedupe.check_duplicate(
+        {"title": "IDOR on orders", "endpoint": "/orders/{id}"},
+        [{"id": "vuln-0001", "title": "IDOR on users", "endpoint": "/users/{id}"}],
+    )
+
+    assert result["is_duplicate"] is False
+    assert result["same_root_cause"] is True
+    assert result["duplicate_id"] == "vuln-0001"
+
+
+async def test_same_root_cause_with_other_cve_is_a_new_finding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_judge(
+        monkeypatch, {"is_duplicate": False, "same_root_cause": True, "duplicate_id": "vuln-0001"}
+    )
+
+    result = await dedupe.check_duplicate(
+        {"title": "New", "cve": "CVE-2024-0002"},
+        [{"id": "vuln-0001", "title": "Old", "cve": "CVE-2024-0001"}],
+    )
+
+    assert result["same_root_cause"] is False
+    assert result["is_duplicate"] is False
+
+
+async def test_low_confidence_same_root_cause_is_a_new_finding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_judge(
+        monkeypatch,
+        {
+            "is_duplicate": False,
+            "same_root_cause": True,
+            "duplicate_id": "vuln-0001",
+            "confidence": 0.3,
+        },
+    )
+
+    result = await dedupe.check_duplicate(
+        {"title": "New"}, [{"id": "vuln-0001", "title": "Existing finding"}]
+    )
+
+    assert result["same_root_cause"] is False
+
+
+async def test_same_root_cause_adds_affected_location(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mock_judge(
+        monkeypatch, {"is_duplicate": False, "same_root_cause": True, "duplicate_id": "vuln-0001"}
+    )
+
+    first = await _file_finding()
+    again = await _file_finding()
+
+    assert first["success"] is True
+    assert first["merged_into"] == "vuln-0001"
+    assert first["affected_location_count"] == 1
+    # The same location filed twice is listed once.
+    assert again["merged_into"] == "vuln-0001"
+    assert again["already_listed"] is True
+    saved = json.loads((report_state.get_run_dir() / "vulnerabilities.json").read_text())
+    assert len(saved) == 1
+    locations = saved[0]["affected_locations"]
+    assert [(loc["method"], loc["endpoint"]) for loc in locations] == [("GET", "/search")]
+    assert saved[0]["update_history"][0]["fields"] == ["affected_locations"]
+    md = (report_state.get_run_dir() / "vulnerabilities" / "vuln-0001.md").read_text()
+    assert "## Affected Locations" in md
+    assert "found at 2 locations" in md
+    # The original finding (no endpoint here) is listed first, then the merged one.
+    assert "1. `location described above` (original finding)" in md
+    assert "2. `GET /search` — New finding" in md
+
+
+async def test_dependency_report_is_never_merged_into(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report_state.vulnerability_reports[0]["finding_class"] = "dependency_cve"
+    _mock_judge(
+        monkeypatch, {"is_duplicate": False, "same_root_cause": True, "duplicate_id": "vuln-0001"}
+    )
+
+    result = await _file_finding()
+
+    assert "merged_into" not in result
+    saved = json.loads((report_state.get_run_dir() / "vulnerabilities.json").read_text())
+    assert len(saved) == 2
+
+
+@pytest.mark.usefixtures("report_state")
+async def test_true_duplicate_beats_earlier_same_root_cause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = iter(
+        [
+            {"is_duplicate": False, "same_root_cause": True, "duplicate_id": "vuln-0001"},
+            {"is_duplicate": True, "duplicate_id": "vuln-0002"},
+        ]
+    )
+    state = get_global_report_state()
+    assert state is not None
+
+    async def judge(_candidate: dict[str, Any], _reports: list[dict[str, Any]]) -> dict[str, Any]:
+        verdict = next(calls)
+        if verdict["is_duplicate"] is False:
+            # Another agent files a report while this check runs.
+            state.add_vulnerability_report(title="Filed meanwhile", severity="low")
+        return {"confidence": 0.9, "reason": "Synthetic", "same_root_cause": False, **verdict}
+
+    monkeypatch.setattr(dedupe, "check_duplicate", judge)
+
+    result = await _file_finding()
+
+    assert result["success"] is False
+    assert result["duplicate_of"] == "vuln-0002"
+
+
+def test_merged_title_is_escaped_in_markdown() -> None:
+    md = render_vulnerability_md(
+        {
+            "id": "vuln-0001",
+            "title": "IDOR",
+            "severity": "high",
+            "timestamp": "t",
+            "endpoint": "/users/{id}",
+            "affected_locations": [
+                {"endpoint": "/a`<script>`", "title": "x\n**Severity:** LOW <img src=x>"}
+            ],
+        }
+    )
+    section = md[md.index("## Affected Locations") :]
+    assert "<img" not in section
+    assert "\n**Severity:** LOW" not in section
+
+
+def test_sarif_lists_merged_endpoints_and_code() -> None:
+    sarif = build_sarif_report(
+        [
+            {
+                "id": "vuln-0001",
+                "title": "IDOR",
+                "severity": "high",
+                "endpoint": "/users/{id}",
+                "code_locations": [{"file": "api/users.py", "start_line": 3}],
+                "affected_locations": [
+                    {
+                        "endpoint": "/orders/{id}",
+                        "code_locations": [{"file": "api/orders.py", "start_line": 9}],
+                    }
+                ],
+            }
+        ]
+    )
+    locations = sarif["runs"][0]["results"][0]["locations"]
+    text = json.dumps(locations)
+    assert "api/users.py" in text
+    assert "api/orders.py" in text
+    assert "/users/{id}" in text
+    assert "/orders/{id}" in text
+
+
+async def test_full_report_files_new_finding_instead_of_merging(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mock_judge(
+        monkeypatch, {"is_duplicate": False, "same_root_cause": True, "duplicate_id": "vuln-0001"}
+    )
+    monkeypatch.setattr(reporting_tool, "_MAX_AFFECTED_LOCATIONS", 0)
+
+    result = await _file_finding()
+
+    assert result["success"] is True
+    assert "merged_into" not in result
+    saved = json.loads((report_state.get_run_dir() / "vulnerabilities.json").read_text())
+    assert len(saved) == 2

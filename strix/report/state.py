@@ -99,6 +99,7 @@ UPDATABLE_REPORT_FIELDS = frozenset(
         "http_exchange_ids",
         "fix_verification",
         "fix_pr_body",
+        "affected_locations",
     }
 )
 
