@@ -30,6 +30,7 @@ from strix.tools.agents_graph.tools import (
     view_agent_graph,
     wait_for_agents,
 )
+from strix.tools.attack_chains.tools import list_attack_chains, record_attack_chain
 from strix.tools.coverage.tools import list_coverage, record_coverage, update_coverage
 from strix.tools.finish.tool import finish_scan
 from strix.tools.load_skill.tool import load_skill
@@ -754,6 +755,10 @@ _BASE_TOOLS: tuple[Tool, ...] = (
 )
 
 
+# Scan-wide synthesis tools only the root agent gets.
+_ROOT_TOOLS: tuple[Tool, ...] = (record_attack_chain, list_attack_chains)
+
+
 # Extra tools registered for scan agents. Mirrors
 # ``strix.runtime.backends.register_backend``: register before the first
 # ``build_strix_agent`` call and every agent (root + children) gets them.
@@ -875,7 +880,7 @@ def build_strix_agent(
     spawn_tool = _with_effort_scale(create_agent, effort_levels)
     base_tools = [spawn_tool if t is create_agent else t for t in base_tools]
     if is_root:
-        tools: list[Tool] = [*base_tools, *agent_tools, finish_tool]
+        tools: list[Tool] = [*base_tools, *_ROOT_TOOLS, *agent_tools, finish_tool]
     else:
         tools = [*base_tools, *agent_tools, agent_finish]
     if select_tools is not None:

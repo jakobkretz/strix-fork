@@ -18,6 +18,7 @@ from pygments.util import ClassNotFound
 
 from strix.core.paths import run_record_path
 from strix.core.retest import RETEST_FILENAME
+from strix.report.attack_chains import ATTACK_CHAINS_FILENAME
 
 
 if TYPE_CHECKING:
@@ -150,6 +151,14 @@ def write_retest(run_dir: Path, document: dict[str, Any]) -> None:
     """Write ``retest.json``: the verdict for every re-tested finding."""
     atomic_write_text(
         run_dir / RETEST_FILENAME,
+        json.dumps(document, ensure_ascii=False, indent=2, default=str),
+    )
+
+
+def write_attack_chains(run_dir: Path, document: dict[str, Any]) -> None:
+    """Write ``attack_chains.json``: findings that combine into larger attacks."""
+    atomic_write_text(
+        run_dir / ATTACK_CHAINS_FILENAME,
         json.dumps(document, ensure_ascii=False, indent=2, default=str),
     )
 
