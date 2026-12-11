@@ -537,6 +537,7 @@ def _result_properties(
         "id",
         "severity",
         "cvss",
+        "cvss4",
         "timestamp",
         "target",
         "endpoint",

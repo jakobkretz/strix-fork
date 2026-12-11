@@ -45,6 +45,7 @@ from strix.interface.viewer.transcript import (
     read_vulnerabilities,
     severity_counts,
 )
+from strix.report.cvss4 import format_cvss4
 
 
 if TYPE_CHECKING:
@@ -570,6 +571,8 @@ def _finding_flowables(
     meta_bits = []
     if vuln.get("cvss") is not None:
         meta_bits.append(f"<b>CVSS</b> {_esc(vuln.get('cvss'))}")
+    if cvss4_text := format_cvss4(vuln.get("cvss4")):
+        meta_bits.append(f"<b>CVSS 4.0</b> {_esc(cvss4_text)}")
     meta_bits.extend(
         f"<b>{key.title()}</b> {_esc(vuln.get(key))}"
         for key in ("target", "endpoint", "method")
