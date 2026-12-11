@@ -2,10 +2,14 @@ import hashlib
 import io
 import json
 import platform
+import sys
+import tarfile
 import time
 from pathlib import Path
+from typing import Self
 
 import pytest
+import requests
 from rich.console import Console
 
 from strix.interface import update_check
@@ -223,3 +227,126 @@ def test_self_update_uses_linux_arm64_release(monkeypatch: pytest.MonkeyPatch) -
 
     assert update_check.self_update(Console(file=io.StringIO()), version="1.1.0") is True
     assert requested_update == [("1.1.0", "linux-arm64")]
+
+
+def _fake_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+    """A fake release archive served by a patched requests.get; returns (exe, sha256)."""
+    version, target = "1.1.0", "linux-x86_64"
+    binary = tmp_path / "build" / f"strix-{version}-{target}"
+    binary.parent.mkdir()
+    binary.write_bytes(b"#!/bin/sh\necho new\n")
+    archive = tmp_path / "release.tar.gz"
+    with tarfile.open(archive, "w:gz") as tf:
+        tf.add(binary, arcname=binary.name)
+    payload = archive.read_bytes()
+
+    class _Response:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_content(self, chunk_size: int) -> list[bytes]:
+            return [payload[i : i + chunk_size] for i in range(0, len(payload), chunk_size)]
+
+    exe = tmp_path / "bin" / "strix"
+    exe.parent.mkdir()
+    exe.write_bytes(b"old")
+    monkeypatch.setattr(requests, "get", lambda *_a, **_k: _Response())
+    monkeypatch.setattr(sys, "executable", str(exe))
+    return exe, hashlib.sha256(payload).hexdigest()
+
+
+def test_missing_checksum_warns_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    exe, _digest = _fake_release(tmp_path, monkeypatch)
+    monkeypatch.delenv(update_check.REQUIRE_CHECKSUM_ENV, raising=False)
+    monkeypatch.setattr(update_check, "_fetch_asset_digest", lambda *_a: None)
+    out = io.StringIO()
+
+    assert update_check._download_and_replace("1.1.0", "linux-x86_64", Console(file=out))
+    assert exe.read_bytes().startswith(b"#!/bin/sh")
+    assert "skipping verification" in out.getvalue()
+
+
+def test_missing_checksum_aborts_when_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exe, _digest = _fake_release(tmp_path, monkeypatch)
+    monkeypatch.setenv(update_check.REQUIRE_CHECKSUM_ENV, "1")
+    monkeypatch.setattr(update_check, "_fetch_asset_digest", lambda *_a: None)
+
+    with pytest.raises(RuntimeError, match="refusing to install an unverified binary"):
+        update_check._download_and_replace("1.1.0", "linux-x86_64", Console(file=io.StringIO()))
+    assert exe.read_bytes() == b"old"
+
+
+def test_matching_checksum_installs_when_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exe, digest = _fake_release(tmp_path, monkeypatch)
+    monkeypatch.setenv(update_check.REQUIRE_CHECKSUM_ENV, "true")
+    monkeypatch.setattr(update_check, "_fetch_asset_digest", lambda *_a: digest)
+
+    assert update_check._download_and_replace("1.1.0", "linux-x86_64", Console(file=io.StringIO()))
+    assert exe.read_bytes().startswith(b"#!/bin/sh")
+
+
+def test_wrong_checksum_always_aborts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    exe, _digest = _fake_release(tmp_path, monkeypatch)
+    monkeypatch.delenv(update_check.REQUIRE_CHECKSUM_ENV, raising=False)
+    monkeypatch.setattr(update_check, "_fetch_asset_digest", lambda *_a: "0" * 64)
+
+    with pytest.raises(RuntimeError, match="checksum mismatch"):
+        update_check._download_and_replace("1.1.0", "linux-x86_64", Console(file=io.StringIO()))
+    assert exe.read_bytes() == b"old"
+
+
+@pytest.mark.parametrize("bad", ["1.1.0/../../evil", "latest", "1.1", "1.1.0 ", "v1.1.0"])
+def test_self_update_rejects_invalid_versions(bad: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    called: list[str] = []
+    monkeypatch.setattr(update_check, "is_binary_install", lambda: True)
+    monkeypatch.setattr(update_check, "get_version", lambda: "1.0.0")
+
+    def record(version: str, *_args: object) -> bool:
+        called.append(version)
+        return True
+
+    monkeypatch.setattr(update_check, "_download_and_replace", record)
+    out = io.StringIO()
+
+    assert update_check.self_update(Console(file=out), version=bad) is False
+    assert called == []
+    assert "invalid version" in out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("digest", "expected"),
+    [
+        ("sha256:" + "A" * 64, "a" * 64),
+        ("sha256:abc", None),
+        ("md5:" + "a" * 32, None),
+        ("", None),
+    ],
+)
+def test_asset_digest_must_be_a_sha256(
+    digest: str, expected: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Response:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {"assets": [{"name": "strix.tar.gz", "digest": digest}]}
+
+    monkeypatch.setattr(requests, "get", lambda *_a, **_k: _Response())
+    assert update_check._fetch_asset_digest("1.1.0", "strix.tar.gz") == expected

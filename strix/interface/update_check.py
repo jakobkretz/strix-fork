@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -38,6 +39,13 @@ logger = logging.getLogger(__name__)
 GITHUB_REPO = "usestrix/strix"
 PYPI_PACKAGE = "strix-agent"
 CHECK_INTERVAL_SECONDS = 24 * 60 * 60
+# Release versions as published (``1.2.3``, ``1.2.3-rc.1``); anything else never
+# reaches a download URL.
+_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z][0-9A-Za-z.-]*)?$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+# Opt-in: refuse a self-update when GitHub publishes no sha256 for the asset.
+# Off by default, which keeps the old warn-and-continue behavior.
+REQUIRE_CHECKSUM_ENV = "STRIX_UPDATE_REQUIRE_CHECKSUM"
 REQUEST_TIMEOUT_SECONDS = 5
 
 _CACHE_PATH = Path.home() / ".strix" / "update-check.json"
@@ -128,8 +136,9 @@ def _fetch_asset_digest(version: str, filename: str) -> str | None:
         for asset in assets:
             if asset.get("name") == filename:
                 digest = asset.get("digest") or ""
-                if digest.startswith("sha256:"):
-                    return digest.removeprefix("sha256:")
+                value = digest.removeprefix("sha256:").lower()
+                if digest.startswith("sha256:") and _SHA256_RE.match(value):
+                    return value
     except Exception:  # noqa: BLE001
         logger.debug("release asset digest lookup failed", exc_info=True)
     return None
@@ -312,6 +321,10 @@ def _release_target() -> str | None:
     return target if target in supported else None
 
 
+def _checksum_required() -> bool:
+    return os.environ.get(REQUIRE_CHECKSUM_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _download_and_replace(version: str, target: str, console: Console) -> bool:
     is_windows = target.startswith("windows")
     archive_ext = ".zip" if is_windows else ".tar.gz"
@@ -342,6 +355,11 @@ def _download_and_replace(version: str, target: str, console: Console) -> bool:
                     f"checksum mismatch for {filename}: "
                     f"expected sha256 {expected_digest}, got {actual_digest}"
                 )
+        elif _checksum_required():
+            raise RuntimeError(
+                f"no published sha256 for {filename}, and {REQUIRE_CHECKSUM_ENV} is set; "
+                "refusing to install an unverified binary"
+            )
         else:
             console.print("[dim yellow]No published checksum available; skipping verification[/]")
 
@@ -393,8 +411,12 @@ def self_update(console: Console | None = None, version: str | None = None) -> b
         return False
 
     latest = version or _fetch_latest_version()
-    if not latest:
-        console.print("[bold red]Could not determine the latest strix version.[/]")
+    if not latest or not _VERSION_RE.match(latest):
+        console.print(
+            f"[bold red]Refusing to update to an invalid version:[/] {latest!r}"
+            if latest
+            else "[bold red]Could not determine the latest strix version.[/]"
+        )
         return False
 
     current = get_version()
