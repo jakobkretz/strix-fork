@@ -64,6 +64,7 @@ Additional commands:
   strix cloud ...          Use the managed Strix platform
   strix auth ...           Manage model-subscription sign-in
   strix view [RUN]         View a completed or running scan
+  strix report [RUN]       Export a run's report as HTML or PDF
   strix completions SHELL  Generate zsh, bash, or fish tab completion
 """
 
@@ -448,6 +449,12 @@ def main() -> None:
 
         run_view(sys.argv[2:])
         return
+
+    # `strix report [RUN] --format html|pdf` exports a finished run's report.
+    if len(sys.argv) > 1 and sys.argv[1] == "report":
+        from strix.interface.report_cli import run_report
+
+        sys.exit(run_report(sys.argv[2:]))
 
     # `strix auth …` manages model-subscription sign-in and exits; it needs no
     # target, Docker, or scan setup.
