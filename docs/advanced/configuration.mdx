@@ -195,6 +195,14 @@ affecting the agents that do the actual testing.
   Postman API key (`PMAK-…`). Enables fetching Postman collections by id as a target (`postman://<collection-uid>`), and Postman environments (`postman://<collection-uid>?env=<environment-uid>`) to resolve collection variables. Not needed when passing a local collection export file.
 </ParamField>
 
+<ParamField path="STRIX_OAST_SERVER" type="string">
+  Self-hosted [interactsh](https://github.com/projectdiscovery/interactsh) server for out-of-band testing (blind SSRF, XXE, command injection). Agents get callback hosts from `/workspace/.strix/oast/oast.py`, which runs `interactsh-client` in the sandbox. Without this setting the public interactsh servers receive the callbacks.
+</ParamField>
+
+<ParamField path="STRIX_OAST_TOKEN" type="string">
+  Authentication token for `STRIX_OAST_SERVER`. Placed only in the sandbox, never in the prompt or `run.json`.
+</ParamField>
+
 <ParamField path="STRIX_TELEMETRY" default="1" type="string">
   Telemetry toggle. Set to `0`, `false`, `no`, or `off` to disable telemetry (PostHog, Scarf, OTEL).
 </ParamField>

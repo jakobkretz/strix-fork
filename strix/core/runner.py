@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import dataclasses
 import functools
+import inspect
 import io
 import json
 import logging
@@ -223,6 +224,23 @@ def _compose_root_instructions_override(
         "</root_scan_instructions_override>\n\n"
         f"{render_scope_prompt(system_prompt_context)}"
     )
+
+
+def _with_builtin_helpers(
+    extra_files: list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None] | None,
+) -> list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None]:
+    """Add the helpers every scan gets (the OAST client wrapper) to ``extra_files``."""
+    from strix.core.oast import oast_sandbox_files
+
+    if not inspect.isawaitable(extra_files):
+        return [*(extra_files or []), *oast_sandbox_files()]
+
+    pending = extra_files
+
+    async def _merged() -> list[dict[str, Any]] | None:
+        return [*((await pending) or []), *oast_sandbox_files()]
+
+    return _merged()
 
 
 def _configure_retest(scan_config: dict[str, Any], state_dir: Path) -> list[Tool]:
@@ -479,7 +497,7 @@ async def run_strix_scan(
         scan_id,
         image=image,
         local_sources=local_sources or [],
-        extra_files=extra_files,
+        extra_files=_with_builtin_helpers(extra_files),
         status_sink=status_sink,
         proxy=proxy,
         proxy_upstream=proxy_upstream,

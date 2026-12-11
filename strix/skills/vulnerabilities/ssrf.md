@@ -123,11 +123,11 @@ Server-Side Request Forgery enables the server to reach networks and services th
 
 ## Blind SSRF
 
-- Use OAST (DNS/HTTP) to confirm egress. `interactsh-client -v` (running
-  in the sandbox) gives you a unique `*.oast.fun` domain; embed it in
-  the URL parameter and watch the interactsh stdout for the inbound
-  DNS/HTTP hit. Each invocation yields a fresh domain — restart between
-  payloads if you need to correlate hits to a specific request.
+- Use OAST (DNS/HTTP) to confirm egress. `python3 /workspace/.strix/oast/oast.py
+  url ssrf-<param>` gives a tagged callback host (`ssrf-<param>.<id>.oast.fun`);
+  embed it in the URL parameter, then `oast.py poll --tag ssrf-<param>` shows the
+  inbound DNS/HTTP hit with source IP. One tag per parameter correlates each hit
+  to the request that caused it (see the `oast_interactsh` skill).
 - Derive internal reachability from timing, response size, TLS errors, and ETag differences
 - Build a port map by binary searching timeouts (short connect/read timeouts yield cleaner diffs)
 
