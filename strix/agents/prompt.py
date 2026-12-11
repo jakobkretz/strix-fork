@@ -160,7 +160,8 @@ def render_system_prompt(
         raise SystemPromptError(
             f"The agent system prompt could not be rendered ({type(exc).__name__}: {exc}). "
             "It carries the scope rules and authorized targets, so the scan stops here. "
-            "A custom skill with a template error is the usual cause."
+            "Check skills marked `template: jinja` and the prompt templates; plain "
+            "markdown skills are inserted as text and cannot cause this."
         ) from exc
     else:
         logger.debug(
