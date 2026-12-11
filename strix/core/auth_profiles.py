@@ -16,7 +16,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -149,19 +149,21 @@ class AuthProfile(BaseModel):
 
 def _profile_entries(data: Any, source: Path) -> list[Any]:
     if isinstance(data, dict) and "profiles" in data:
-        entries = data["profiles"]
+        entries: Any = cast("dict[str, Any]", data)["profiles"]
         if not isinstance(entries, list):
             raise ValueError(f"'{source}': 'profiles' must be a list")
-        return entries
+        listed: list[Any] = entries  # pyright: ignore[reportUnknownVariableType]
+        return listed
     if isinstance(data, list):
-        return data
+        items: list[Any] = data  # pyright: ignore[reportUnknownVariableType]
+        return items
     if isinstance(data, dict):
         return [data]
     raise ValueError(f"'{source}': expected a profile, a list, or a 'profiles' list")
 
 
 def _format_validation_error(error: ValidationError) -> str:
-    parts = []
+    parts: list[str] = []
     for item in error.errors():
         location = ".".join(str(part) for part in item.get("loc", ()))
         message = str(item.get("msg", "invalid value")).removeprefix("Value error, ")
@@ -197,7 +199,7 @@ def load_auth_profiles(paths: list[str | Path] | None) -> list[AuthProfile]:
             try:
                 profile = AuthProfile.model_validate(entry)
             except ValidationError as error:
-                label = entry.get("name") or f"#{index + 1}"
+                label = cast("dict[str, Any]", entry).get("name") or f"#{index + 1}"
                 raise ValueError(
                     f"'{path}': profile {label}: {_format_validation_error(error)}"
                 ) from error
@@ -412,15 +414,15 @@ def _profile_lines(entry: dict[str, Any]) -> list[str]:
         details.append(f"username: {entry['username']}")
     if entry.get("login_url"):
         details.append(f"login: {entry['login_url']}")
-    credentials = []
+    credentials: list[str] = []
     if entry.get("has_password"):
         credentials.append("password")
     if entry.get("has_totp"):
         credentials.append("TOTP")
     if entry.get("header_names"):
-        credentials.append("headers " + ", ".join(entry["header_names"]))
+        credentials.append("headers " + ", ".join(str(name) for name in entry["header_names"]))
     if entry.get("cookie_names"):
-        credentials.append("cookies " + ", ".join(entry["cookie_names"]))
+        credentials.append("cookies " + ", ".join(str(name) for name in entry["cookie_names"]))
     if credentials:
         details.append("credentials: " + "; ".join(credentials))
     lines = [f"- {entry['name']} ({'; '.join(details)})"]
@@ -431,9 +433,17 @@ def _profile_lines(entry: dict[str, Any]) -> list[str]:
     return lines
 
 
-def render_auth_profiles_section(summaries: list[dict[str, Any]] | None) -> list[str]:
-    """Root-task lines describing the provided test accounts, without secrets."""
-    usable = [entry for entry in summaries or [] if isinstance(entry, dict) and entry.get("name")]
+def render_auth_profiles_section(summaries: list[Any] | None) -> list[str]:
+    """Root-task lines describing the provided test accounts, without secrets.
+
+    ``summaries`` comes from the scan config, which may have been read back from
+    ``run.json``; entries that are not profile mappings are skipped.
+    """
+    usable = [
+        cast("dict[str, Any]", entry)
+        for entry in summaries or []
+        if isinstance(entry, dict) and cast("dict[str, Any]", entry).get("name")
+    ]
     if not usable:
         return []
     lines = ["\n\nTest Accounts (Auth Profiles):"]

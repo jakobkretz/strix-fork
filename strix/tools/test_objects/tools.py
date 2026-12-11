@@ -15,7 +15,7 @@ import logging
 import re
 import threading
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from agents import RunContextWrapper, function_tool
 
@@ -179,18 +179,20 @@ def seed_provisioned_accounts(instructions: str) -> int:
 def seed_auth_profile_accounts(summaries: Any) -> int:
     """Register the accounts named in the run's auth profiles as provisioned."""
     count = 0
-    for entry in summaries or []:
-        if not isinstance(entry, dict):
+    entries: list[Any] = summaries if isinstance(summaries, list) else []  # pyright: ignore[reportUnknownVariableType]
+    for raw in entries:
+        if not isinstance(raw, dict):
             continue
+        entry = cast("dict[str, Any]", raw)
         # Only a username names an object on the target; a profile name is a label.
         identifier = str(entry.get("username") or "")
         if not identifier:
             continue
         details = {
-            "auth_profile": str(entry.get("name") or ""),
+            "profile": str(entry.get("name") or ""),
             "role": str(entry.get("role") or ""),
         }
-        count += register(identifier, "account", "provisioned", details={identifier: details})
+        count += register(identifier, "account", "provisioned", details=details)
     return count
 
 
