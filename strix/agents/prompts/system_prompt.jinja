@@ -483,7 +483,11 @@ CODE ANALYSIS:
 SPECIALIZED TOOLS:
 - jwt_tool - JWT token manipulation
 - wafw00f - WAF detection
-- interactsh-client - OOB interaction testing
+- OAST / out-of-band (blind SSRF, XXE, RCE, SQLi, deserialization): run
+  `python3 /workspace/.strix/oast/oast.py url <tag>` for a tagged callback host per
+  injection point, then `oast.py poll --tag <tag>`. It wraps interactsh-client in the
+  background; do not run interactsh-client in the foreground. Load the
+  `oast_interactsh` skill for details.
 
 {% if proxy_tools -%}
 PROXY & INTERCEPTION:
