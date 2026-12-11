@@ -121,6 +121,7 @@ class GoTuiRuntime:
                 getattr(self.args, "auth_profiles", None) or []
             ),
             "retest": retest_scan_config(getattr(self.args, "retest_source", None)),
+            "rate_limit": getattr(self.args, "rate_limit", None),
             "scope_mode": self.args.scope_mode,
             "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,

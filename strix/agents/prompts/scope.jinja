@@ -15,6 +15,15 @@ AUTHORIZED TARGETS:
 {% endfor %}
 {% endif %}
 
+{% if system_prompt_context and system_prompt_context.traffic_policy %}
+{% set policy = system_prompt_context.traffic_policy %}
+TRAFFIC POLICY (set by the user, applies to every agent and tool):
+- Send at most {{ policy.rate_limit }} request(s) per second to the targets, summed over everything you run at once.
+- Configure each tool for it: ffuf `-rate {{ policy.rate_limit }} -t {{ policy.threads }}`; nuclei `-rl {{ policy.rate_limit }} -c {{ policy.threads }} -bs 1`; httpx and katana `-rl {{ policy.rate_limit }}`; naabu `-rate {{ policy.rate_limit }}`; sqlmap `--delay={{ policy.delay_seconds }} --threads=1`; Python or shell loops sleep {{ policy.delay_seconds }} s between requests.
+- Do not run two request-heavy tools against the same host at the same time, and tell sub-agents this limit in their task.
+- Call target_health (when you have it) after each burst; on rate_limited, degraded, blocking or waf_blocking slow down further as it advises.
+
+{% endif %}
 {% if system_prompt_context and system_prompt_context.mcp_available %}
 MCP CONNECTIONS (available this run):
 - The user connected one or more MCP (Model Context Protocol) servers. Their individual tools do NOT appear in your tool list. Use the four discovery and dispatch tools to reach them.
