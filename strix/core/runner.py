@@ -424,6 +424,7 @@ async def run_strix_scan(
     coordinator.set_budget_policy(budget_policy)
     coordinator.root_finish_tool = root_finish_tool.name
 
+    from strix.tools.attack_chains.tools import hydrate_attack_chains
     from strix.tools.coverage.tools import hydrate_coverage_from_disk
     from strix.tools.notes.tools import hydrate_notes_from_disk
     from strix.tools.test_objects.tools import (
@@ -441,6 +442,7 @@ async def run_strix_scan(
     seed_auth_profile_accounts(scan_config.get("auth_profiles"))
     hydrate_coverage_from_disk(state_dir)
     hydrate_threat_models_from_disk(state_dir)
+    hydrate_attack_chains(state_dir)
     retest_tools = _configure_retest(scan_config, state_dir)
 
     root_id: str | None = None

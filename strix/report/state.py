@@ -18,6 +18,7 @@ from strix.report.pricing import resolve_litellm_model
 from strix.report.sarif import write_sarif
 from strix.report.writer import (
     read_run_record,
+    write_attack_chains,
     write_executive_report,
     write_retest,
     write_run_record,
@@ -867,6 +868,20 @@ class ReportState:
             logger.exception("retest document build failed (non-fatal)")
             return None
 
+    def _attack_chain_document(self) -> dict[str, Any] | None:
+        """Assemble attack_chains.json, or None when no chain was recorded."""
+        try:
+            from strix.report.attack_chains import build_attack_chain_document
+            from strix.tools.attack_chains.tools import get_attack_chains
+
+            chains = get_attack_chains()
+            if not chains:
+                return None
+            return build_attack_chain_document(chains, self.vulnerability_reports)
+        except Exception:
+            logger.exception("attack chain document build failed (non-fatal)")
+            return None
+
     def _save_artifacts(self) -> None:
         """Write scan artifacts under ``run_dir``; a write failure is logged."""
         try:
@@ -894,8 +909,19 @@ class ReportState:
             except OSError:
                 logger.exception("retest.json write failed (non-fatal)")
 
+        chains = self._attack_chain_document()
+        if chains is not None:
+            try:
+                write_attack_chains(run_dir, chains)
+            except OSError:
+                logger.exception("attack_chains.json write failed (non-fatal)")
+
         if self.final_scan_result:
             report = self.final_scan_result
+            if chains is not None:
+                from strix.report.attack_chains import render_attack_chains_markdown
+
+                report = f"{report.rstrip()}\n\n{render_attack_chains_markdown(chains)}"
             if retest is not None:
                 from strix.core.retest import render_retest_markdown
 
