@@ -149,6 +149,8 @@ profiles:
     role: regular user
     username: qa.user@example.com
     password: UserPass123
+    session_check_url: https://app.example.com/account   # optional, see below
+    session_check_contains: "Signed in as"
   - name: api-client
     role: service account
     headers:
@@ -173,7 +175,34 @@ Each profile needs a `name` and at least one credential: `password` (or
   `/workspace/.strix/auth/totp.py`, which prints the current code.
 - Usernames are registered as test objects, so the safety check treats them as
   this test's own accounts.
+- Strix tells the agents that a login redirect, a new 401/403, or a login form
+  means the session expired, and to log in again and repeat the request before
+  calling a test negative.
 - `--resume` reads the same files again. Values from `*_env` variables are never
   stored, so export them again before you resume.
+
+### Session check
+
+Long scans outlive sessions. Give a profile a page only a logged-in user sees,
+and agents can check a session before they trust a negative result:
+
+| Field | Meaning |
+| --- | --- |
+| `session_check_url` | `http(s)` URL to request. Redirects are not followed. |
+| `session_check_status` | Status that means logged in. Without it, 2xx counts as logged in and a redirect, 401, 403, or other error does not. |
+| `session_check_contains` | Text the page must contain when logged in. |
+| `session_check_absent` | Text that must be absent, such as `Sign in`. |
+
+Strix then places `/workspace/.strix/auth/check_session.py` in the sandbox:
+
+```bash
+python3 /workspace/.strix/auth/check_session.py user                      # profile's own cookies/headers
+python3 /workspace/.strix/auth/check_session.py user --cookie "sid=abc123"  # the session in use
+```
+
+It prints `AUTHENTICATED` or `UNAUTHENTICATED` with the reason and exits `0`,
+`1`, or `2` on a usage or network error. It goes through the sandbox proxy like
+other agent traffic; add `--insecure` for a target with a self-signed
+certificate.
 
 Use only accounts created for testing.
