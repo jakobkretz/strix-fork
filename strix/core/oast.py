@@ -144,7 +144,11 @@ def url(tag):
 def _matches(entry, tag):
     full_id = str(entry.get("full-id") or "").lower()
     raw = str(entry.get("raw-request") or "").lower()
-    return full_id == tag or full_id.startswith(tag + ".") or (tag + ".") in raw
+    if full_id == tag or full_id.startswith(tag + "."):
+        return True
+    # In the raw request the tag must start a hostname label, so tag "a" does not
+    # match "data.example".
+    return re.search(r"(?<![a-z0-9-])" + re.escape(tag) + "[.]", raw) is not None
 
 
 def poll(tag=None):

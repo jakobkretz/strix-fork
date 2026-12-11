@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from typing import TYPE_CHECKING, Any
@@ -366,6 +367,8 @@ def _parse_dedupe_response(content: str) -> dict[str, Any]:
         confidence = float(parsed.get("confidence", 0.0))
     except (TypeError, ValueError):
         confidence = 0.0
+    # json.loads accepts NaN and Infinity; NaN would slip past every comparison.
+    confidence = min(max(confidence, 0.0), 1.0) if math.isfinite(confidence) else 0.0
 
     return {
         "is_duplicate": is_duplicate,
@@ -385,10 +388,20 @@ def _validate_duplicate_reference(
         raise ValueError("Duplicate decision refers to an unknown report ID")
 
 
-def _normalized_endpoint(report: dict[str, Any]) -> str:
-    endpoint = str(report.get("endpoint") or "").strip().lower()
+def normalize_endpoint(value: object) -> str:
+    """Compare form of an endpoint: lowercased, no query or fragment, no trailing slash.
+
+    The root path stays ``/`` so it never matches a report without an endpoint.
+    Shared by the duplicate guards and the affected-location merge, so both
+    agree on when two locations are the same.
+    """
+    endpoint = str(value or "").strip().lower()
     endpoint = endpoint.split("?", 1)[0].split("#", 1)[0]
     return endpoint.rstrip("/") or ("/" if endpoint else "")
+
+
+def _normalized_endpoint(report: dict[str, Any]) -> str:
+    return normalize_endpoint(report.get("endpoint"))
 
 
 def _identity_conflict(

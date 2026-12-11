@@ -70,6 +70,8 @@ strix (--target <target> | --target-list <path>) [options]
   production systems. Every agent gets the limit in its prompt together with the
   matching tool flags (ffuf `-rate`, nuclei `-rl`, httpx and katana `-rl`, naabu
   `-rate`, sqlmap `--delay`) and a delay for scripts. `--resume` keeps the limit.
+  The limit is an instruction to the agents, not a hard cap enforced at the proxy, so
+  for systems that must never see more traffic, also rate limit on the network side.
   Independently of this flag, agents use the `target_health` tool to notice 429s,
   5xx under load, and WAF blocks (Cloudflare, Akamai, AWS WAF, Imperva, F5, Sucuri,
   Azure, ModSecurity) and back off; a blocked payload is not treated as a negative

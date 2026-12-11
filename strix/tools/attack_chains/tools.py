@@ -44,7 +44,15 @@ def hydrate_attack_chains(state_dir: Path | None) -> None:
         try:
             data: Any = json.loads(_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
-            logger.exception("attack chains at %s are unreadable; starting empty", _path)
+            # Keep the unreadable file: the next save would otherwise overwrite it.
+            aside = _path.with_name(_path.name + ".corrupt")
+            try:
+                _path.replace(aside)
+            except OSError:
+                aside = _path
+            logger.exception(
+                "attack chains at %s are unreadable; kept as %s, starting empty", _path, aside
+            )
             return
         for raw in as_list(data):
             entry = as_mapping(raw)

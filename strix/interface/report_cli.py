@@ -15,7 +15,7 @@ from rich.console import Console
 
 from strix.core.paths import latest_run_dir, run_dir_for, run_record_path
 from strix.interface.viewer.report_pdf import encrypt_pdf, generate_password, generate_report_pdf
-from strix.report.html_report import HTML_REPORT_FILENAME, render_html_report
+from strix.report.html_report import HTML_REPORT_FILENAME, ReportDataError, render_html_report
 
 
 def _resolve(run: str | None) -> Path | None:
@@ -55,6 +55,14 @@ def run_report(argv: list[str]) -> int:
         err.print(f"No run found: {target}.", markup=False)
         return 1
 
+    try:
+        return _export(args, run_dir, out)
+    except (ReportDataError, OSError) as exc:
+        err.print(f"Could not write the report: {exc}", markup=False)
+        return 1
+
+
+def _export(args: argparse.Namespace, run_dir: Path, out: Console) -> int:
     if args.format == "html":
         output = Path(args.output) if args.output else run_dir / HTML_REPORT_FILENAME
         output.write_text(render_html_report(run_dir), encoding="utf-8")

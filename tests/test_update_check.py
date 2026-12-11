@@ -350,3 +350,29 @@ def test_asset_digest_must_be_a_sha256(
 
     monkeypatch.setattr(requests, "get", lambda *_a, **_k: _Response())
     assert update_check._fetch_asset_digest("1.1.0", "strix.tar.gz") == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "disabled"),
+    [
+        ("1", True),
+        ("true", True),
+        ("0", False),
+        ("false", False),
+        ("", False),
+        ("yes please", False),
+    ],
+)
+def test_no_update_check_flag_parses_like_other_flags(
+    value: str, disabled: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "BUILDKITE", "CIRCLECI"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("STRIX_NO_UPDATE_CHECK", value)
+    assert update_check._is_disabled() is disabled
+
+
+def test_version_with_trailing_newline_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(update_check, "is_binary_install", lambda: True)
+    monkeypatch.setattr(update_check, "get_version", lambda: "1.0.0")
+    assert update_check.self_update(Console(file=io.StringIO()), version="1.1.0\n") is False

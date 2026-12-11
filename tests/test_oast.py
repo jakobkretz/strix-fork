@@ -202,3 +202,24 @@ def test_system_prompt_points_to_the_helper() -> None:
     prompt = render_system_prompt(skills=[], is_root=True)
     assert "/workspace/.strix/oast/oast.py url <tag>" in prompt
     assert "oast_interactsh" in prompt
+
+
+def _helper_matches() -> Any:
+    namespace: dict[str, Any] = {}
+    source = oast_helper_source("/workspace/.strix/oast")
+    exec(compile(source, "oast.py", "exec"), namespace)  # noqa: S102  # nosec B102
+    return namespace["_matches"]
+
+
+@pytest.mark.parametrize(
+    ("entry", "tag", "expected"),
+    [
+        ({"full-id": "a.abc.oast.fun"}, "a", True),
+        ({"raw-request": "Host: a.abc.oast.fun"}, "a", True),
+        ({"raw-request": "GET /x HTTP/1.1\r\nHost: data.abc.oast.fun"}, "a", False),
+        ({"raw-request": "lookup ssrf-1.abc.oast.fun"}, "ssrf-1", True),
+        ({"raw-request": "lookup xssrf-1.abc.oast.fun"}, "ssrf-1", False),
+    ],
+)
+def test_tag_matches_only_at_a_label_start(entry: dict[str, str], tag: str, expected: bool) -> None:
+    assert _helper_matches()(entry, tag) is expected

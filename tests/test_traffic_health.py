@@ -11,6 +11,7 @@ import pytest
 from agents.tool_context import ToolContext
 
 from strix.agents.prompt import render_scope_prompt
+from strix.core import traffic
 from strix.core.inputs import build_scope_context
 from strix.core.traffic import detect_waf, retry_after, tally, traffic_policy, verdict
 from strix.interface.cli_args import parse_arguments
@@ -200,3 +201,21 @@ async def test_target_health_tool_reports_waf_and_retry_after(
 
     bad = await _invoke({"host": 'x" OR "1'})
     assert not bad["success"]
+
+
+def test_gateway_errors_under_load_read_as_degraded() -> None:
+    entries = [{"host": "app.test", "status_code": 504}] * 30
+    entries += [{"host": "app.test", "status_code": 200}] * 5
+    health = tally(entries)["app.test"]
+    assert verdict(health)["state"] == "degraded"
+
+
+def test_back_off_advice_stays_within_scan_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(traffic, "_scan_rate_limit", None)
+    traffic.set_scan_rate_limit(0.5)
+    health = tally([{"host": "app.test", "status_code": 429}] * 20)["app.test"]
+    advice = " ".join(verdict(health)["advice"])
+    assert "at most 0.125 request(s)/second" in advice
+    traffic.set_scan_rate_limit(None)
+    advice = " ".join(verdict(health)["advice"])
+    assert "at most 2.5 request(s)/second" in advice

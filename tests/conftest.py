@@ -16,9 +16,16 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 # stalled TLS read there hung the run. Telemetry tests set their own value.
 os.environ.setdefault("STRIX_TELEMETRY", "false")
 
+from typing import TYPE_CHECKING
+
 import pytest
 
+from strix.core import traffic
 from strix.interface.tui import approval_history
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 @pytest.fixture(autouse=True)
@@ -77,3 +84,11 @@ def _isolate_approval_history(
     monkeypatch.setattr(
         approval_history, "HISTORY_DIR", tmp_path_factory.mktemp("approval-history")
     )
+
+
+@pytest.fixture(autouse=True)
+def _reset_scan_rate_limit() -> Iterator[None]:
+    """The runner sets a process-wide rate limit; keep it from leaking between tests."""
+    traffic.set_scan_rate_limit(None)
+    yield
+    traffic.set_scan_rate_limit(None)

@@ -17,6 +17,22 @@ from typing import Any
 MIN_RATE_LIMIT = 0.1
 MAX_RATE_LIMIT = 1000.0
 
+# The operator's --rate-limit for this process, set once by the runner. Back-off
+# advice must never exceed it.
+_scan_rate_limit: float | None = None
+
+
+def set_scan_rate_limit(rate_limit: float | None) -> None:
+    """Set the limit for this process. One scan runs per process, so a global is enough."""
+    global _scan_rate_limit  # noqa: PLW0603
+    valid = isinstance(rate_limit, (int, float)) and not isinstance(rate_limit, bool)
+    _scan_rate_limit = float(rate_limit) if valid and rate_limit is not None else None
+
+
+def scan_rate_limit() -> float | None:
+    return _scan_rate_limit
+
+
 _BLOCK_CODES = frozenset({403, 406, 429, 503})
 _THROTTLE_CODES = frozenset({429})
 _OVERLOAD_CODES = frozenset({502, 503, 504})
@@ -87,7 +103,7 @@ def tally(entries: list[dict[str, Any]], recent: int = 20) -> dict[str, HostHeal
         health.codes[code] = health.codes.get(code, 0) + 1
         if health.recent_total < recent:
             health.recent_total += 1
-            if code in _BLOCK_CODES:
+            if code in _BLOCK_CODES or code in _OVERLOAD_CODES:
                 health.recent_blocked += 1
     return hosts
 
@@ -118,7 +134,8 @@ def verdict(health: HostHealth, rate_limit: float | None = None) -> dict[str, An
 
     if state in {"rate_limited", "degraded", "blocking", "waf_blocking"}:
         wait = f" (Retry-After: {health.retry_after})" if health.retry_after else ""
-        slower = max(MIN_RATE_LIMIT, (rate_limit or 10.0) / 4)
+        limit = rate_limit if rate_limit is not None else _scan_rate_limit
+        slower = max(MIN_RATE_LIMIT, (limit or 10.0) / 4)
         advice.insert(
             0,
             f"Back off now{wait}: pause this host for at least 60 seconds, then send at most "
