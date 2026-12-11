@@ -17,6 +17,7 @@ from agents.tool import default_tool_timeout_error_message
 from caido_sdk_client import BaseError
 
 from strix.core.action_approvals import check_action
+from strix.core.traffic import block_codes, detect_waf, retry_after, tally, verdict
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy import caido_api
@@ -563,6 +564,106 @@ def _format_replay_tool_result(replay: dict[str, Any]) -> str:
     if replay.get("error"):
         payload["error"] = replay["error"]
     return json.dumps(payload, ensure_ascii=False, default=str)
+
+
+_HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
+_STATE_ORDER = {"waf_blocking": 0, "rate_limited": 1, "degraded": 2, "blocking": 3}
+_WAF_SAMPLES_PER_HOST = 3
+
+
+async def _get_response(client: Client, *, request_id: str) -> Any:
+    return await caido_api.get_request_with_client(client, request_id, part="response")
+
+
+@function_tool(timeout=120)
+async def target_health(
+    ctx: RunContextWrapper,
+    host: str | None = None,
+    window: int = 200,
+) -> str:
+    """Check whether targets are rate limiting, failing under load, or behind a WAF.
+
+    Reads the newest ``window`` proxied responses (per ``host`` if given),
+    counts 429 / 5xx / 403 / 406 per host, inspects a few blocked responses
+    for WAF signatures (Cloudflare, Akamai, AWS WAF, Imperva, F5, Sucuri,
+    Azure, ModSecurity, Fastly) and ``Retry-After``, and says what to do.
+
+    Call it after a burst of fuzzing or scanning, whenever responses start
+    to look uniform (same 403 page, empty 503s, timeouts), and before you
+    record a "no issue found" for a surface you tested with many requests.
+    States: ``ok``, ``rate_limited``, ``degraded`` (5xx under load),
+    ``blocking``, ``waf_present``, ``waf_blocking``. For anything but ``ok``
+    follow the advice: back off, re-run blocked requests, and do not treat a
+    blocked payload as proof of safety.
+
+    Args:
+        host: Only this host (exact hostname, no scheme or port). All hosts
+            when omitted.
+        window: How many of the newest responses to analyze (20-1000).
+    """
+    client = await _ctx_client(ctx)
+    if client is None:
+        return _no_client()
+    host = clean_optional(host)
+    if host is not None and not _HOST_RE.match(host):
+        return json.dumps(
+            {"success": False, "error": "host must be a bare hostname such as app.example.com"}
+        )
+    size = max(20, min(int(window), 1000))
+    try:
+        connection = await _call(
+            client,
+            lambda client: caido_api.list_requests_with_client(
+                client,
+                httpql_filter=f'req.host.eq:"{host}"' if host else None,
+                first=size,
+                sort_by="timestamp",
+                sort_order="desc",
+            ),
+        )
+        entries: list[dict[str, Any]] = []
+        for edge in connection.edges:
+            response = edge.node.response
+            entries.append(
+                {
+                    "id": edge.node.request.id,
+                    "host": edge.node.request.host,
+                    "status_code": response.status_code if response is not None else None,
+                }
+            )
+        hosts = tally(entries)
+        blocked = block_codes()
+        for health in hosts.values():
+            samples = [
+                str(entry["id"])
+                for entry in entries
+                if entry["host"] == health.host and entry["status_code"] in blocked
+            ][:_WAF_SAMPLES_PER_HOST]
+            for request_id in samples:
+                result = await _call(
+                    client,
+                    functools.partial(_get_response, request_id=request_id),
+                )
+                raw_bytes = result.response.raw if result is not None and result.response else None
+                if not raw_bytes:
+                    continue
+                raw = raw_bytes.decode("utf-8", errors="replace")
+                vendor = detect_waf(raw)
+                if vendor and vendor not in health.waf:
+                    health.waf.append(vendor)
+                if not health.retry_after:
+                    health.retry_after = retry_after(raw)
+        verdicts = sorted(
+            (verdict(health) for health in hosts.values()),
+            key=lambda item: (_STATE_ORDER.get(item["state"], 9), -item["responses"]),
+        )
+        return json.dumps(
+            {"success": True, "responses_analyzed": len(entries), "hosts": verdicts},
+            ensure_ascii=False,
+            default=str,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return _err("target_health", exc)
 
 
 @function_tool(timeout=60)

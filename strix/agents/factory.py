@@ -54,6 +54,7 @@ from strix.tools.proxy.tools import (
     list_sitemap,
     repeat_request,
     scope_rules,
+    target_health,
     view_request,
     view_sitemap_entry,
 )
@@ -702,6 +703,7 @@ _PROXY_TOOLS: tuple[Tool, ...] = (
     list_sitemap,
     view_sitemap_entry,
     scope_rules,
+    target_health,
 )
 _BASE_TOOLS: tuple[Tool, ...] = (
     think,
@@ -738,6 +740,7 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     list_sitemap,
     view_sitemap_entry,
     scope_rules,
+    target_health,
     list_mcps,
     search_mcp_tools,
     get_mcp_tool_schema,

@@ -22,6 +22,7 @@ from strix.config.models import (
 from strix.core.auth_profiles import render_auth_profiles_section
 from strix.core.retest import render_retest_section
 from strix.core.sessions import scrub_images_from_items
+from strix.core.traffic import traffic_policy
 
 
 if TYPE_CHECKING:
@@ -222,10 +223,14 @@ def build_scope_context(scan_config: dict[str, Any]) -> dict[str, Any]:
                 for base_url in details.get("base_urls") or []
             )
 
-    return {
+    context: dict[str, Any] = {
         "scope_source": "user_scan_config",
         "authorized_targets": authorized,
     }
+    policy = traffic_policy(scan_config.get("rate_limit"))
+    if policy is not None:
+        context["traffic_policy"] = policy
+    return context
 
 
 def build_scan_targets(scan_config: dict[str, Any]) -> list[str]:

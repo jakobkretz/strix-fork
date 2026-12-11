@@ -13,6 +13,7 @@ from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.auth_profiles import load_auth_profiles
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
 from strix.core.retest import load_retest_source
+from strix.core.traffic import MAX_RATE_LIMIT, MIN_RATE_LIMIT
 from strix.interface.scan_setup import attach_workspace_mount, build_targets_info
 from strix.interface.update_check import self_update
 from strix.interface.utils import (
@@ -215,6 +216,16 @@ Strix Cloud:
         "(or 'totp_secret_env'), 'headers', 'cookies', and 'notes'. Repeat the option for "
         "more files. Give two or more roles to test authorization between them. Secrets "
         "are placed only in the sandbox, never in the prompt or run.json.",
+    )
+
+    parser.add_argument(
+        "--rate-limit",
+        type=float,
+        metavar="RPS",
+        help="Ceiling on requests per second against the targets, for fragile or "
+        "production systems. Every agent is told the limit together with the matching "
+        "flags for ffuf, nuclei, httpx, katana, sqlmap, and scripts. Agents also check "
+        "target health (429, 503, WAF blocks) and back off on their own.",
     )
 
     parser.add_argument(
@@ -438,6 +449,10 @@ Strix Cloud:
     except ValueError as error:
         parser.error(f"--auth-profile: {error}")
 
+    rate_limit = getattr(args, "rate_limit", None)
+    if rate_limit is not None and not MIN_RATE_LIMIT <= rate_limit <= MAX_RATE_LIMIT:
+        parser.error(f"--rate-limit must be between {MIN_RATE_LIMIT:g} and {MAX_RATE_LIMIT:g}")
+
     args.retest_path = None
     args.retest_source = None
     if getattr(args, "retest", None):
@@ -629,6 +644,10 @@ def load_resume_state(args: argparse.Namespace) -> None:
             args.auth_profiles = load_auth_profiles(args.auth_profile_paths)
         except ValueError as error:
             raise ResumeError(f"--resume {args.resume}: invalid auth profile: {error}") from error
+    if getattr(args, "rate_limit", None) is None and isinstance(
+        state.get("rate_limit"), int | float
+    ):
+        args.rate_limit = float(state["rate_limit"])
     # Re-test the same findings the run started with, unless this resume names its own.
     if not getattr(args, "retest_source", None) and state.get("retest_path"):
         try:

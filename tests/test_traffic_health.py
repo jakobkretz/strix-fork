@@ -1,0 +1,202 @@
+"""Tests for target traffic health (429/5xx/WAF) and the --rate-limit policy."""
+
+from __future__ import annotations
+
+import json
+import sys
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
+
+import pytest
+from agents.tool_context import ToolContext
+
+from strix.agents.prompt import render_scope_prompt
+from strix.core.inputs import build_scope_context
+from strix.core.traffic import detect_waf, retry_after, tally, traffic_policy, verdict
+from strix.interface.cli_args import parse_arguments
+from strix.tools.proxy import caido_api
+from strix.tools.proxy import tools as proxy_tools
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
+_CLOUDFLARE_403 = (
+    "HTTP/1.1 403 Forbidden\r\nServer: cloudflare\r\nCF-RAY: 8a1b2c3d4e5f-FRA\r\n\r\n"
+    "<title>Attention Required! | Cloudflare</title>"
+)
+_THROTTLED = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 0\r\n\r\n"
+
+
+@pytest.mark.parametrize(
+    ("raw", "vendor"),
+    [
+        (_CLOUDFLARE_403, "Cloudflare"),
+        ("HTTP/1.1 403 Forbidden\r\nServer: AkamaiGHost\r\n\r\nReference #18.6f2d1402", "Akamai"),
+        ("HTTP/1.1 403 Forbidden\r\nX-Amzn-WAF-Action: block\r\n\r\n", "AWS WAF"),
+        (
+            "HTTP/1.1 403 Forbidden\r\n\r\nRequest unsuccessful. Incapsula incident ID: 1-2",
+            "Imperva",
+        ),
+        ("HTTP/1.1 200 OK\r\n\r\nThe requested URL was rejected. Please consult", "F5 BIG-IP ASM"),
+        ("HTTP/1.1 403 Forbidden\r\nX-Sucuri-ID: 1\r\n\r\n", "Sucuri"),
+        ("HTTP/1.1 406 Not Acceptable\r\n\r\nNot Acceptable! ModSecurity", "ModSecurity"),
+        ("HTTP/1.1 403 Forbidden\r\nServer: nginx\r\n\r\nforbidden", None),
+    ],
+)
+def test_waf_vendors_are_recognized(raw: str, vendor: str | None) -> None:
+    assert detect_waf(raw) == vendor
+
+
+def test_retry_after_is_read_from_headers() -> None:
+    assert retry_after(_THROTTLED) == "30"
+    assert retry_after("HTTP/1.1 200 OK\r\n\r\n") == ""
+
+
+def _entries(host: str, codes: Sequence[int | None]) -> list[dict[str, Any]]:
+    return [{"host": host, "status_code": code} for code in codes]
+
+
+def test_recent_429s_mean_rate_limited() -> None:
+    hosts = tally(_entries("api.example.test", [429] * 8 + [200] * 30))
+    result = verdict(hosts["api.example.test"], rate_limit=8)
+
+    assert result["state"] == "rate_limited"
+    assert result["throttled_429"] == 8
+    assert result["recent_blocked"] == "8/20"
+    assert "at most 2 request(s)/second" in result["advice"][0]
+
+
+def test_old_429s_with_recovery_are_ok_with_a_note() -> None:
+    # Newest first: the recent window is clean, the 429s are older.
+    hosts = tally(_entries("api.example.test", [200] * 25 + [429] * 5))
+    result = verdict(hosts["api.example.test"])
+    assert result["state"] == "ok"
+    assert "Earlier 429s" in result["advice"][0]
+
+
+def test_5xx_under_load_is_degraded() -> None:
+    hosts = tally(_entries("shop.example.test", [503] * 6 + [502] * 2 + [200] * 12))
+    result = verdict(hosts["shop.example.test"])
+    assert result["state"] == "degraded"
+    assert any("stop fuzzing" in line for line in result["advice"])
+
+
+def test_waf_blocking_warns_that_blocks_are_not_negatives() -> None:
+    health = tally(_entries("www.example.test", [403] * 10 + [200] * 10))["www.example.test"]
+    health.waf.append("Cloudflare")
+    result = verdict(health)
+    assert result["state"] == "waf_blocking"
+    assert result["waf"] == ["Cloudflare"]
+    assert any("not a negative result" in line for line in result["advice"])
+
+
+def test_missing_responses_are_ignored() -> None:
+    hosts = tally(_entries("x.example.test", [None, None, 200]))
+    assert hosts["x.example.test"].total == 1
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (5, {"rate_limit": "5", "delay_seconds": "0.2", "threads": 5}),
+        (0.5, {"rate_limit": "0.5", "delay_seconds": "2", "threads": 1}),
+        (50, {"rate_limit": "50", "delay_seconds": "0.02", "threads": 10}),
+        (None, None),
+        (0, None),
+        (True, None),
+        ("5", None),
+    ],
+)
+def test_traffic_policy_values(value: Any, expected: dict[str, Any] | None) -> None:
+    assert traffic_policy(value) == expected
+
+
+def test_scope_prompt_carries_the_policy_only_when_set() -> None:
+    with_limit = build_scope_context({"targets": [], "rate_limit": 2})
+    assert with_limit["traffic_policy"]["rate_limit"] == "2"
+    prompt = render_scope_prompt(with_limit)
+    assert "TRAFFIC POLICY" in prompt
+    assert "ffuf `-rate 2 -t 2`" in prompt
+    assert "sqlmap `--delay=0.5 --threads=1`" in prompt
+
+    without = build_scope_context({"targets": []})
+    assert "traffic_policy" not in without
+    assert "TRAFFIC POLICY" not in render_scope_prompt(without)
+
+
+def test_cli_rate_limit_is_validated(monkeypatch: pytest.MonkeyPatch) -> None:
+    base = ["strix", "-n", "-t", "https://a.example.test", "--rate-limit"]
+    monkeypatch.setattr(sys, "argv", [*base, "3"])
+    assert parse_arguments().rate_limit == 3.0
+
+    monkeypatch.setattr(sys, "argv", [*base, "0"])
+    with pytest.raises(SystemExit):
+        parse_arguments()
+
+
+def _edge(request_id: str, host: str, code: int | None) -> Any:
+    response = None if code is None else SimpleNamespace(status_code=code)
+    request = SimpleNamespace(id=request_id, host=host)
+    return SimpleNamespace(node=SimpleNamespace(request=request, response=response))
+
+
+async def test_target_health_tool_reports_waf_and_retry_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    edges = [
+        _edge("1", "www.example.test", 403),
+        _edge("2", "www.example.test", 403),
+        _edge("3", "www.example.test", 200),
+        _edge("4", "api.example.test", 429),
+        _edge("5", "api.example.test", 429),
+        _edge("6", "api.example.test", 200),
+        _edge("7", "api.example.test", None),
+    ]
+    raws = {"1": _CLOUDFLARE_403, "2": _CLOUDFLARE_403, "4": _THROTTLED, "5": _THROTTLED}
+    seen_filters: list[str | None] = []
+    fetched: list[str] = []
+
+    async def _list(_client: Any, **kwargs: Any) -> Any:
+        seen_filters.append(kwargs.get("httpql_filter"))
+        return SimpleNamespace(edges=edges)
+
+    async def _get(_client: Any, request_id: str, *, part: str = "request") -> Any:
+        fetched.append(request_id)
+        assert part == "response"
+        return SimpleNamespace(response=SimpleNamespace(raw=raws[request_id].encode()))
+
+    async def _client(_ctx: Any) -> Any:
+        return object()
+
+    monkeypatch.setattr(caido_api, "list_requests_with_client", _list)
+    monkeypatch.setattr(caido_api, "get_request_with_client", _get)
+    monkeypatch.setattr(proxy_tools, "_ctx_client", _client)
+
+    async def _invoke(args: dict[str, Any]) -> dict[str, Any]:
+        ctx: ToolContext[Any] = ToolContext(
+            context={},
+            tool_name=proxy_tools.target_health.name,
+            tool_call_id="call-1",
+            tool_arguments="{}",
+        )
+        raw = await proxy_tools.target_health.on_invoke_tool(ctx, json.dumps(args))
+        return cast("dict[str, Any]", json.loads(raw))
+
+    result = await _invoke({})
+    assert result["success"]
+    assert result["responses_analyzed"] == 7
+    by_host = {entry["host"]: entry for entry in result["hosts"]}
+    assert by_host["www.example.test"]["state"] == "waf_blocking"
+    assert by_host["www.example.test"]["waf"] == ["Cloudflare"]
+    assert by_host["api.example.test"]["state"] == "rate_limited"
+    assert by_host["api.example.test"]["retry_after"] == "30"
+    assert result["hosts"][0]["host"] == "www.example.test"
+    assert sorted(fetched) == ["1", "2", "4", "5"]
+
+    await _invoke({"host": "api.example.test", "window": 5})
+    assert seen_filters[-1] == 'req.host.eq:"api.example.test"'
+
+    bad = await _invoke({"host": 'x" OR "1'})
+    assert not bad["success"]
