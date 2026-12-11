@@ -10,6 +10,7 @@ from typing import cast
 
 from strix.config import apply_config_override
 from strix.config.settings import DEFAULT_MAX_TURNS
+from strix.core.auth_profiles import load_auth_profiles
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
 from strix.interface.scan_setup import attach_workspace_mount, build_targets_info
 from strix.interface.update_check import self_update
@@ -200,6 +201,19 @@ Strix Cloud:
         "(for example '--workspace-file ./wordlist.txt:lists/wordlist.txt'). Strix copies "
         "the file into the sandbox, outside every target directory. The agent can edit the "
         "copy. The file on this machine does not change.",
+    )
+
+    parser.add_argument(
+        "--auth-profile",
+        dest="auth_profile",
+        action="append",
+        metavar="PATH",
+        help="YAML or JSON file with test accounts for authenticated scans: a single "
+        "profile, a list, or a 'profiles' list. Each profile has a 'name' and optional "
+        "'role', 'login_url', 'username', 'password' (or 'password_env'), 'totp_secret' "
+        "(or 'totp_secret_env'), 'headers', 'cookies', and 'notes'. Repeat the option for "
+        "more files. Give two or more roles to test authorization between them. Secrets "
+        "are placed only in the sandbox, never in the prompt or run.json.",
     )
 
     parser.add_argument(
@@ -405,6 +419,14 @@ Strix Cloud:
     except ValueError as error:
         parser.error(f"--workspace-file: {error}")
 
+    args.auth_profile_paths = [
+        str(Path(path).expanduser().resolve()) for path in getattr(args, "auth_profile", None) or []
+    ]
+    try:
+        args.auth_profiles = load_auth_profiles(args.auth_profile_paths)
+    except ValueError as error:
+        parser.error(f"--auth-profile: {error}")
+
     args.user_explicit_instruction = args.instruction if args.resume is not None else None
     # What the user actually asked for, kept apart from args.instruction because
     # prepare_run prepends the diff-scope preamble to that. This is the text the
@@ -570,6 +592,17 @@ def load_resume_state(args: argparse.Namespace) -> None:
             args.workspace_files = resolve_workspace_files(restored)
         except ValueError as error:
             raise ResumeError(f"--resume {args.resume}: invalid workspace file: {error}") from error
+
+    # Reload the auth profiles the run started with, unless this resume names its
+    # own. Only the paths are persisted; secrets and *_env values are read again.
+    if not getattr(args, "auth_profile_paths", None):
+        args.auth_profile_paths = [
+            str(path) for path in state.get("auth_profile_paths") or [] if isinstance(path, str)
+        ]
+        try:
+            args.auth_profiles = load_auth_profiles(args.auth_profile_paths)
+        except ValueError as error:
+            raise ResumeError(f"--resume {args.resume}: invalid auth profile: {error}") from error
     if workspace_mount:
         if not Path(workspace_mount).expanduser().is_dir():
             raise ResumeError(

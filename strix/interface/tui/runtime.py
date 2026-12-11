@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 from strix.config import load_settings, persist_current
 from strix.core.agents import AgentCoordinator
+from strix.core.auth_profiles import auth_profile_sandbox_files, summarize_auth_profiles
 from strix.core.hooks import BudgetExceededError
 from strix.core.runner import run_strix_scan
 from strix.interface.scan_setup import (
@@ -115,6 +116,9 @@ class GoTuiRuntime:
             "non_interactive": False,
             "local_sources": self.args.local_sources or [],
             "workspace_files": getattr(self.args, "workspace_files", None) or [],
+            "auth_profiles": summarize_auth_profiles(
+                getattr(self.args, "auth_profiles", None) or []
+            ),
             "scope_mode": self.args.scope_mode,
             "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,
@@ -239,7 +243,10 @@ class GoTuiRuntime:
                 scan_id=self.scan_config["run_name"],
                 image=image,
                 local_sources=self.args.local_sources or [],
-                extra_files=read_workspace_files(getattr(self.args, "workspace_files", None)),
+                extra_files=[
+                    *read_workspace_files(getattr(self.args, "workspace_files", None)),
+                    *auth_profile_sandbox_files(getattr(self.args, "auth_profiles", None) or []),
+                ],
                 coordinator=self.coordinator,
                 interactive=True,
                 max_turns=self.args.max_turns,

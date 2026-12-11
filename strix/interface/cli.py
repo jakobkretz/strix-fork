@@ -15,6 +15,7 @@ from rich.text import Text
 from strix.config import load_settings
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.agents import AgentCoordinator
+from strix.core.auth_profiles import auth_profile_sandbox_files, summarize_auth_profiles
 from strix.core.runner import run_strix_scan
 from strix.report.state import ReportState, set_global_report_state
 from strix.runtime import session_manager
@@ -96,6 +97,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "non_interactive": bool(getattr(args, "non_interactive", False)),
         "local_sources": getattr(args, "local_sources", None) or [],
         "workspace_files": getattr(args, "workspace_files", None) or [],
+        "auth_profiles": summarize_auth_profiles(getattr(args, "auth_profiles", None) or []),
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),
@@ -259,7 +261,10 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
                     scan_id=args.run_name,
                     image=_resolve_sandbox_image(),
                     local_sources=getattr(args, "local_sources", None) or [],
-                    extra_files=read_workspace_files(getattr(args, "workspace_files", None)),
+                    extra_files=[
+                        *read_workspace_files(getattr(args, "workspace_files", None)),
+                        *auth_profile_sandbox_files(getattr(args, "auth_profiles", None) or []),
+                    ],
                     interactive=bool(getattr(args, "interactive", False)),
                     max_budget_usd=getattr(args, "max_budget_usd", None),
                     max_turns=getattr(args, "max_turns", DEFAULT_MAX_TURNS),

@@ -58,6 +58,13 @@ strix (--target <target> | --target-list <path>) [options]
   [Workspace files](/usage/instructions#workspace-files).
 </ParamField>
 
+<ParamField path="--auth-profile" type="string">
+  YAML or JSON file with test accounts for authenticated scans. Repeat the option
+  for more files. Give two or more roles to have Strix test authorization between
+  them. Secrets are placed only in the sandbox. See
+  [Auth profiles](/usage/instructions#auth-profiles).
+</ParamField>
+
 <ParamField path="--scan-mode, -m" type="string" default="deep">
   Scan depth: `quick`, `standard`, or `deep`.
 </ParamField>
@@ -180,6 +187,9 @@ strix --target-list ./targets.txt
 # Extra files placed in the sandbox workspace
 strix --target ./my-project --workspace-file ./wordlist.txt
 strix --target https://app.com --workspace-file ./openapi.yaml:specs/openapi.yaml
+
+# Authenticated scan with two roles
+strix --target https://app.com --auth-profile ./auth-profiles.yaml
 ```
 
 ## Exit Codes

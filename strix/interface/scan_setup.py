@@ -352,6 +352,9 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "local_sources": getattr(args, "local_sources", []),
         # Persisted so --resume places the same workspace files again.
         "workspace_files": getattr(args, "workspace_files", []),
+        # Persisted so --resume reloads the same auth profiles. Paths only: the
+        # files hold the secrets and are read again on resume.
+        "auth_profile_paths": getattr(args, "auth_profile_paths", []),
         # Persisted so --resume can remount the workspace: it is not a target,
         # so it cannot be rebuilt from targets_info.
         "workspace_mount": getattr(args, "workspace_mount", None),
