@@ -138,11 +138,19 @@ Finding deduplication is a cheap, structured classification task. By default it
 runs on the main model, but you can route it to a smaller/cheaper model without
 affecting the agents that do the actual testing.
 
-A duplicate verdict drops the new finding, so Strix only accepts one the model
-gives with at least 0.7 confidence, and never when the two reports name a
-different endpoint, HTTP method, or CVE. Report text is passed to the model as
-untrusted data. If the check fails (provider error, unreadable answer), the
-finding is kept.
+The model sorts each new finding into one of three outcomes:
+
+- **Duplicate**: the same flaw at the same location. The new report is dropped.
+- **Same root cause**: the same flaw at another endpoint, parameter, or page, which
+  one fix removes everywhere. The location is added to the existing finding,
+  whose report lists all affected locations under "Affected Locations".
+- **New finding**: everything else.
+
+Strix only accepts a duplicate or same-root-cause verdict when the model rates
+its own confidence at 0.5 or more, and never one across different CVEs. A "duplicate" at a
+different endpoint or HTTP method is merged as an affected location instead of
+being dropped. Report text is passed to the model as untrusted data. If the
+check fails (provider error, unreadable answer), the finding is kept as new.
 
 <ParamField path="STRIX_DEDUPE_MODEL" type="string">
   Model used to judge whether a candidate finding duplicates an existing report.

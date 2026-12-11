@@ -17,7 +17,7 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
 from strix.core.paths import run_record_path
-from strix.core.retest import RETEST_FILENAME
+from strix.core.retest import RETEST_FILENAME, as_list, as_mapping
 from strix.report.attack_chains import ATTACK_CHAINS_FILENAME
 from strix.report.compliance import COMPLIANCE_FILENAME, map_finding, owasp_label
 from strix.report.cvss4 import format_cvss4
@@ -466,6 +466,8 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
                 lines.append(diff_fence)
             lines.append("")
 
+    lines.extend(render_affected_locations(report))
+
     if report.get("remediation_steps"):
         lines.append("## Remediation\n")
         lines.append(str(report["remediation_steps"]))
@@ -484,6 +486,43 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
     lines.extend(render_update_history(report.get("update_history")))
 
     return neutralize_html("\n".join(lines))
+
+
+def _location_label(loc: dict[str, Any]) -> str:
+    where = " ".join(str(loc[k]) for k in ("method", "endpoint") if loc.get(k))
+    return where or str(loc.get("target") or "unspecified location")
+
+
+def render_affected_locations(report: dict[str, Any]) -> list[str]:
+    """Every place this root cause was found: the original one, then those merged in."""
+    merged = [loc for raw in as_list(report.get("affected_locations")) if (loc := as_mapping(raw))]
+    if not merged:
+        return []
+    locations = [{key: report.get(key) for key in ("endpoint", "method", "target")}, *merged]
+    lines = [
+        "## Affected Locations\n",
+        f"The same root cause was found at {len(locations)} locations; "
+        "one fix covers all of them.\n",
+    ]
+    for i, loc in enumerate(locations, start=1):
+        title = f" — {md_inline(loc['title'])}" if loc.get("title") else ""
+        label = _location_label(loc)
+        if i == 1:
+            title = " (original finding)"
+            if label == "unspecified location":
+                label = "location described above"
+        lines.append(f"{i}. {md_code_span(label)}{title}")
+        files = [
+            str(code["file"])
+            for raw in as_list(loc.get("code_locations"))
+            if (code := as_mapping(raw)) and code.get("file")
+        ]
+        if files:
+            lines.append(f"   - Code: {', '.join(md_code_span(f) for f in files)}")
+        if loc.get("evidence"):
+            lines.append(f"   - Evidence: {md_inline(str(loc['evidence'])[:300])}")
+    lines.append("")
+    return lines
 
 
 def render_update_history(history: Any) -> list[str]:
@@ -516,6 +555,6 @@ def render_update_history(history: Any) -> list[str]:
             if entry.get(key) is not None:
                 lines.append(f"  Previous {label}: {entry[key]}")
         if entry.get("reason"):
-            lines.append(f"  Reason: {entry['reason']}")
+            lines.append(f"  Reason: {md_inline(entry['reason'])}")
         lines.append("")
     return lines

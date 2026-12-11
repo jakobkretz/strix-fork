@@ -17,6 +17,7 @@ from strix.config.models import (
     configure_sdk_model_defaults,
 )
 from strix.core.inputs import make_model_settings
+from strix.core.retest import as_list, as_mapping
 from strix.report.state import get_global_report_state
 
 
@@ -30,9 +31,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# A duplicate verdict drops the candidate finding, so a low-confidence one is
-# treated as "not a duplicate": a second report costs less than a lost finding.
-MIN_DUPLICATE_CONFIDENCE = 0.7
+# The model rates its own confidence (it is not calibrated). Below this it says
+# the verdict is more likely wrong than right, so the candidate stays a new
+# finding: a second report costs less than a lost or wrongly merged one.
+MIN_DUPLICATE_CONFIDENCE = 0.5
 
 
 def _dedupe_model_settings(
@@ -89,14 +91,23 @@ CRITICAL DEDUPLICATION RULES:
    - Different severity levels due to different impact
    - One is authenticated, other is unauthenticated
 
-3. ARE DUPLICATES even if:
+3. SAME ROOT CAUSE (not a duplicate, but one finding) means:
+   - A different endpoint, parameter or page than the existing report, AND
+   - The same underlying flaw that ONE code or configuration change fixes everywhere
+     (e.g. one missing authorization check shared by /users/{id} and /orders/{id},
+     one missing rate limiter, one missing security header set globally)
+   - The new location is then added to the existing report instead of filed again.
+   - Different vulnerability classes, or fixes that must be made separately per
+     location, are NOT the same root cause.
+
+4. ARE DUPLICATES even if:
    - Titles are worded differently
    - Descriptions have different level of detail
    - PoC uses different payloads but exploits same issue
    - One report is more thorough than another
    - Minor variations in technical analysis
 
-4. DEPENDENCY-CVE reports use package identity:
+5. DEPENDENCY-CVE reports use package identity:
    - Same CVE and same package/ecosystem is a duplicate
    - Same CVE but different package/ecosystem is NOT a duplicate
    - Same package/ecosystem but different CVE is NOT a duplicate
@@ -112,7 +123,7 @@ COMPARISON GUIDELINES:
 - Focus on the technical root cause, not surface-level similarities
 - Same vulnerability type (SQLi, XSS) doesn't mean duplicate - location matters
 - Consider the fix: would fixing one also fix the other?
-- When uncertain, lean towards NOT duplicate
+- When uncertain, lean towards NOT duplicate and NOT same root cause
 
 FIELDS TO ANALYZE:
 - title, description: General vulnerability info
@@ -120,28 +131,43 @@ FIELDS TO ANALYZE:
 - technical_analysis: Root cause details
 - poc_description: How it's exploited
 - impact: What damage it can cause
+- also_affects: Further locations already merged into an existing report. A candidate
+  at one of them is a duplicate of that report.
 
 Respond with a single JSON object and nothing else:
 
 {
   "is_duplicate": true,
+  "same_root_cause": false,
   "duplicate_id": "vuln-0001",
   "confidence": 0.95,
   "reason": "Both reports describe SQL injection in /api/login via the username parameter"
 }
 
-Or, if not a duplicate:
+Or, if it is the same flaw at another location:
 
 {
   "is_duplicate": false,
+  "same_root_cause": true,
+  "duplicate_id": "vuln-0001",
+  "confidence": 0.85,
+  "reason": "Both IDORs come from the missing ownership check in the shared API middleware"
+}
+
+Or, if it is a separate finding:
+
+{
+  "is_duplicate": false,
+  "same_root_cause": false,
   "duplicate_id": "",
   "confidence": 0.90,
   "reason": "Different endpoints: candidate is /api/search, existing is /api/login"
 }
 
 Rules:
-- ``is_duplicate`` is a boolean.
-- ``duplicate_id`` is the exact id from existing reports, or "" if not a duplicate.
+- ``is_duplicate`` and ``same_root_cause`` are booleans; at most one is true.
+- ``duplicate_id`` is the exact id from existing reports the candidate duplicates or
+  shares a root cause with, or "" if neither.
 - ``confidence`` is a number between 0 and 1.
 - ``reason`` is a specific explanation mentioning endpoint/parameter/root cause.
 - Output ONLY the JSON object — no surrounding prose, no code fences."""
@@ -169,6 +195,13 @@ def _prepare_report_for_comparison(report: dict[str, Any]) -> dict[str, Any]:
             if isinstance(value, str) and len(value) > 8000:
                 value = value[:8000] + "...[truncated]"
             cleaned[field] = value
+
+    merged = [loc for raw in as_list(report.get("affected_locations")) if (loc := as_mapping(raw))]
+    if merged:
+        cleaned["also_affects"] = [
+            " ".join(str(loc[k]) for k in ("method", "endpoint") if loc.get(k))
+            for loc in merged[:50]
+        ]
 
     return cleaned
 
@@ -315,8 +348,15 @@ def _parse_dedupe_response(content: str) -> dict[str, Any]:
     is_duplicate = parsed.get("is_duplicate")
     if not isinstance(is_duplicate, bool):
         raise TypeError("is_duplicate must be a boolean")
+    same_root_cause = parsed.get("same_root_cause", False)
+    if not isinstance(same_root_cause, bool):
+        raise TypeError("same_root_cause must be a boolean")
+    if is_duplicate:
+        same_root_cause = False
     duplicate_id = parsed.get("duplicate_id") or ""
-    if is_duplicate and (not isinstance(duplicate_id, str) or not duplicate_id):
+    if (is_duplicate or same_root_cause) and (
+        not isinstance(duplicate_id, str) or not duplicate_id
+    ):
         raise ValueError("A duplicate decision must name an existing report ID")
     # Keep the ID verbatim: truncating or stripping it could turn an unknown ID
     # into a different, existing one before the membership check below.
@@ -329,6 +369,7 @@ def _parse_dedupe_response(content: str) -> dict[str, Any]:
 
     return {
         "is_duplicate": is_duplicate,
+        "same_root_cause": same_root_cause,
         "duplicate_id": duplicate_id,
         "confidence": confidence,
         "reason": reason,
@@ -338,7 +379,7 @@ def _parse_dedupe_response(content: str) -> dict[str, Any]:
 def _validate_duplicate_reference(
     result: dict[str, Any], existing_reports: list[dict[str, Any]]
 ) -> None:
-    if result["is_duplicate"] and not any(
+    if (result["is_duplicate"] or result.get("same_root_cause")) and not any(
         report.get("id") == result["duplicate_id"] for report in existing_reports
     ):
         raise ValueError("Duplicate decision refers to an unknown report ID")
@@ -350,25 +391,42 @@ def _normalized_endpoint(report: dict[str, Any]) -> str:
     return endpoint.rstrip("/") or ("/" if endpoint else "")
 
 
-def _identity_conflict(candidate: dict[str, Any], report: dict[str, Any]) -> str | None:
-    """A field both reports set to different values, which rules out a duplicate.
+def _identity_conflict(
+    candidate: dict[str, Any], report: dict[str, Any], *, location: bool
+) -> str | None:
+    """A field both reports set to different values, which rules out the verdict.
 
     The system prompt asks for this already; checking it in code means text in
-    a report cannot talk the model out of it.
+    a report cannot talk the model out of it. A different CVE always rules out
+    a shared finding. A different endpoint or method rules out only a
+    duplicate (``location=True``); the same root cause spans locations.
     """
-    checks = (
-        ("endpoint", _normalized_endpoint(candidate), _normalized_endpoint(report)),
-        (
-            "method",
-            str(candidate.get("method") or "").strip().upper(),
-            str(report.get("method") or "").strip().upper(),
-        ),
-        ("CVE", _report_cve(candidate), _report_cve(report)),
-    )
+    checks = [("CVE", _report_cve(candidate), _report_cve(report))]
+    if location:
+        checks += [
+            ("endpoint", _normalized_endpoint(candidate), _normalized_endpoint(report)),
+            (
+                "method",
+                str(candidate.get("method") or "").strip().upper(),
+                str(report.get("method") or "").strip().upper(),
+            ),
+        ]
     for label, ours, theirs in checks:
         if ours and theirs and ours != theirs:
             return f"different {label}: {ours} vs {theirs}"
     return None
+
+
+def _new_finding(result: dict[str, Any], reason: str) -> dict[str, Any]:
+    logger.warning("%s (model said: %s)", reason, result["reason"][:200])
+    return {
+        "is_duplicate": False,
+        "same_root_cause": False,
+        "duplicate_id": "",
+        "confidence": result["confidence"],
+        "reason": reason,
+        "overruled": True,
+    }
 
 
 def _apply_duplicate_guards(
@@ -376,28 +434,36 @@ def _apply_duplicate_guards(
     candidate: dict[str, Any],
     existing_reports: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Overrule a duplicate verdict that is unsure or contradicts hard facts."""
-    if not result["is_duplicate"]:
+    """Overrule a verdict that is unsure or contradicts hard facts.
+
+    A duplicate drops the candidate and a shared root cause folds it into an
+    existing report, so both need ``MIN_DUPLICATE_CONFIDENCE``. A duplicate at
+    a different endpoint or method is really the same flaw at another location
+    and is kept as such, not dropped.
+    """
+    if not (result["is_duplicate"] or result.get("same_root_cause")):
         return result
     if result["confidence"] < MIN_DUPLICATE_CONFIDENCE:
-        reason = (
-            f"Duplicate verdict below confidence {MIN_DUPLICATE_CONFIDENCE:.2f} "
-            f"({result['confidence']:.2f}); kept as a new finding"
+        return _new_finding(
+            result,
+            f"Verdict below confidence {MIN_DUPLICATE_CONFIDENCE:.2f} "
+            f"({result['confidence']:.2f}); kept as a new finding",
         )
-    else:
-        duplicate = next(r for r in existing_reports if r.get("id") == result["duplicate_id"])
-        conflict = _identity_conflict(candidate, duplicate)
-        if conflict is None:
-            return result
-        reason = f"Duplicate verdict overruled, {conflict}"
-    logger.warning("%s (model said: %s)", reason, result["reason"][:200])
-    return {
-        "is_duplicate": False,
-        "duplicate_id": "",
-        "confidence": result["confidence"],
-        "reason": reason,
-        "overruled": True,
-    }
+    existing = next(r for r in existing_reports if r.get("id") == result["duplicate_id"])
+    conflict = _identity_conflict(candidate, existing, location=False)
+    if conflict is not None:
+        return _new_finding(result, f"Verdict overruled, {conflict}")
+    if result["is_duplicate"]:
+        location_conflict = _identity_conflict(candidate, existing, location=True)
+        if location_conflict is not None:
+            logger.info("Duplicate verdict at a %s; treated as same root cause", location_conflict)
+            return {
+                **result,
+                "is_duplicate": False,
+                "same_root_cause": True,
+                "reason": f"Same flaw at a {location_conflict}. {result['reason']}"[:500],
+            }
+    return result
 
 
 def _extract_text(response: ModelResponse) -> str:

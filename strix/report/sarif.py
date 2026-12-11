@@ -56,6 +56,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+from strix.core.retest import as_list, as_mapping
 from strix.report.writer import neutralize_html
 
 
@@ -782,16 +783,26 @@ def _build_locations(report: dict[str, Any]) -> tuple[list[dict[str, Any]], bool
     gets a ``resource`` logical location carrying the target so the
     finding keeps a human-meaningful anchor.
     """
-    physical, dropped_location_count = _build_physical_locations(report.get("code_locations"))
+    # Locations merged in by deduplication (same root cause) belong to this result.
+    merged = [loc for raw in as_list(report.get("affected_locations")) if (loc := as_mapping(raw))]
+    code_locations = as_list(report.get("code_locations"))
+    for loc in merged:
+        code_locations.extend(as_list(loc.get("code_locations")))
+    physical, dropped_location_count = _build_physical_locations(code_locations)
     is_synthetic = not physical
     locations: list[dict[str, Any]] = list(physical) if physical else [_synthetic_location()]
 
     endpoint = _string_value(report.get("endpoint"))
-    if endpoint:
-        locations.append(
-            {"logicalLocations": [{"fullyQualifiedName": endpoint, "kind": "endpoint"}]}
-        )
-    elif is_synthetic:
+    endpoints = [endpoint] if endpoint else []
+    for loc in merged:
+        extra = _string_value(loc.get("endpoint"))
+        if extra and extra not in endpoints:
+            endpoints.append(extra)
+    locations.extend(
+        {"logicalLocations": [{"fullyQualifiedName": name, "kind": "endpoint"}]}
+        for name in endpoints
+    )
+    if not endpoints and is_synthetic:
         resource = _string_value(report.get("target")) or _string_value(report.get("title"))
         if resource:
             locations.append(

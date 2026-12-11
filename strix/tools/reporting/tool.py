@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from agents import RunContextWrapper, function_tool
 
+from strix.core.retest import as_list, as_mapping
 from strix.report.cvss4 import score_cvss4
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy.tools import existing_request_ids
@@ -786,6 +787,133 @@ def _do_delete(
     }
 
 
+_AFFECTED_LOCATION_FIELDS = ("title", "endpoint", "method", "target", "evidence")
+_MAX_AFFECTED_LOCATIONS = 50
+
+
+def _location_key(location: dict[str, Any]) -> tuple[str, str, str]:
+    endpoint = str(location.get("endpoint") or "").strip().lower().split("?", 1)[0]
+    return (
+        str(location.get("method") or "").strip().upper(),
+        endpoint.rstrip("/"),
+        str(location.get("target") or "").strip().lower().rstrip("/"),
+    )
+
+
+def _merge_affected_location(
+    report_state: ReportState,
+    dedupe: dict[str, Any],
+    report_fields: dict[str, Any],
+    *,
+    agent_id: str | None,
+    agent_name: str | None,
+) -> dict[str, Any] | None:
+    """Add the candidate to an existing report that shares its root cause.
+
+    One flaw found at several endpoints is one finding with several affected
+    locations, not several findings. Returns the tool result, or ``None`` when
+    the report cannot take the location (then the caller files it as new).
+    """
+    report_id = str(dedupe.get("duplicate_id") or "")
+    existing = next(
+        (r for r in report_state.get_existing_vulnerabilities() if r.get("id") == report_id),
+        None,
+    )
+    if existing is None:
+        return None
+    if str(existing.get("finding_class") or "dynamic") != "dynamic":
+        # Merging is for one flaw seen at several endpoints; a dependency or other
+        # class of finding keeps its own report.
+        return None
+    locations = [
+        loc for raw in as_list(existing.get("affected_locations")) if (loc := as_mapping(raw))
+    ]
+    if len(locations) >= _MAX_AFFECTED_LOCATIONS:
+        return None
+
+    location: dict[str, Any] = {
+        key: report_fields[key] for key in _AFFECTED_LOCATION_FIELDS if report_fields.get(key)
+    }
+    if isinstance(location.get("evidence"), str):
+        location["evidence"] = location["evidence"][:2000]
+    if report_fields.get("code_locations"):
+        location["code_locations"] = report_fields["code_locations"]
+    if report_fields.get("http_exchange_ids"):
+        location["http_exchange_ids"] = report_fields["http_exchange_ids"]
+
+    key = _location_key(location)
+    if key == _location_key(existing) or any(_location_key(loc) == key for loc in locations):
+        return {
+            "success": True,
+            "merged_into": report_id,
+            "already_listed": True,
+            "message": (
+                f"This location is already listed on '{existing.get('title', report_id)}' "
+                f"(id={report_id}). Nothing was added. Do not file it again."
+            ),
+        }
+
+    where = " ".join(
+        str(location[key]) for key in ("method", "endpoint") if location.get(key)
+    ) or str(location.get("target") or "another location")
+    updated = report_state.update_vulnerability_report(
+        report_id,
+        {"affected_locations": [*locations, location]},
+        update_reason=" ".join(
+            f"Same root cause found at {where}: {dedupe.get('reason', '')}".split()
+        )[:500],
+        updated_by_agent_id=agent_id,
+        updated_by_agent_name=agent_name,
+    )
+    if updated is None:
+        return None
+    return {
+        "success": True,
+        "merged_into": report_id,
+        "message": (
+            f"Same root cause as '{existing.get('title', report_id)}' (id={report_id}). "
+            f"{where} was added to that report as an affected location instead of filed "
+            "as a new finding. Do not file it again."
+        ),
+        "reason": dedupe.get("reason", ""),
+        "affected_location_count": len(locations) + 1,
+    }
+
+
+def _dedupe_verdict_result(
+    report_state: ReportState,
+    dedupe: dict[str, Any],
+    existing: list[dict[str, Any]],
+    report_fields: dict[str, Any],
+    *,
+    agent_id: str | None,
+    agent_name: str | None,
+) -> dict[str, Any] | None:
+    """The tool result when the dedupe verdict settles the call, else ``None``."""
+    if dedupe.get("same_root_cause"):
+        return _merge_affected_location(
+            report_state, dedupe, report_fields, agent_id=agent_id, agent_name=agent_name
+        )
+    if not dedupe.get("is_duplicate"):
+        return None
+    duplicate_id = str(dedupe.get("duplicate_id") or "")
+    duplicate_title = next(
+        (r.get("title", "Unknown") for r in existing if r.get("id") == duplicate_id),
+        "",
+    )
+    return {
+        "success": False,
+        "error": (
+            f"Potential duplicate of '{duplicate_title}' "
+            f"(id={duplicate_id[:8]}...) — do not re-report the same vulnerability"
+        ),
+        "duplicate_of": duplicate_id,
+        "duplicate_title": duplicate_title,
+        "confidence": dedupe.get("confidence", 0.0),
+        "reason": dedupe.get("reason", ""),
+    }
+
+
 async def _check_duplicate_of_filed(
     report_state: ReportState, candidate: dict[str, Any]
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -799,14 +927,21 @@ async def _check_duplicate_of_filed(
 
     checked: set[Any] = set()
     dedupe: dict[str, Any] = {}
+    same_root_cause: dict[str, Any] | None = None
     while True:
         existing = report_state.get_existing_vulnerabilities()
         unchecked = [r for r in existing if r.get("id") not in checked]
         if not unchecked:
-            return dedupe, existing
+            return same_root_cause or dedupe, existing
         dedupe = await check_duplicate(candidate, unchecked)
         if dedupe.get("is_duplicate"):
             return dedupe, existing
+        if dedupe.get("same_root_cause"):
+            # A shared root cause merges; a true duplicate among reports filed
+            # meanwhile still wins, so keep checking those.
+            same_root_cause = same_root_cause or dedupe
+            checked.update(r.get("id") for r in unchecked)
+            continue
         checked.update(r.get("id") for r in unchecked)
 
 
@@ -952,23 +1087,16 @@ async def _do_create(
         }
 
         dedupe, existing = await _check_duplicate_of_filed(report_state, candidate)
-        if dedupe.get("is_duplicate"):
-            duplicate_id = str(dedupe.get("duplicate_id") or "")
-            duplicate_title = next(
-                (r.get("title", "Unknown") for r in existing if r.get("id") == duplicate_id),
-                "",
-            )
-            return {
-                "success": False,
-                "error": (
-                    f"Potential duplicate of '{duplicate_title}' "
-                    f"(id={duplicate_id[:8]}...) — do not re-report the same vulnerability"
-                ),
-                "duplicate_of": duplicate_id,
-                "duplicate_title": duplicate_title,
-                "confidence": dedupe.get("confidence", 0.0),
-                "reason": dedupe.get("reason", ""),
-            }
+        verdict = _dedupe_verdict_result(
+            report_state,
+            dedupe,
+            existing,
+            report_fields,
+            agent_id=agent_id if isinstance(agent_id, str) else None,
+            agent_name=agent_name if isinstance(agent_name, str) else None,
+        )
+        if verdict is not None:
+            return verdict
 
         report_id = report_state.add_vulnerability_report(
             **report_fields,
