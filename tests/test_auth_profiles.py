@@ -198,6 +198,11 @@ def test_seeding_registers_profile_accounts(tmp_path: Path) -> None:
     assert registry.seed_auth_profile_accounts(summaries) == 1
     match = registry.matching_test_objects("login qa.admin.01@example.test")[0]
     assert match["source"] == "provisioned"
+    stored = json.loads((tmp_path / "test_objects.json").read_text(encoding="utf-8"))
+    assert stored["qa.admin.01@example.test"]["details"] == {
+        "profile": "admin",
+        "role": "administrator",
+    }
 
 
 def test_cli_flag_loads_profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
