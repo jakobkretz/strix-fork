@@ -56,6 +56,8 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+from strix.report.writer import neutralize_html
+
 
 logger = logging.getLogger(__name__)
 
@@ -438,7 +440,8 @@ def _build_rule(rule_id: str, report: dict[str, Any]) -> dict[str, Any]:
         "shortDescription": {"text": title},
         "fullDescription": {"text": full_description},
         "defaultConfiguration": {"level": _sarif_level(report.get("severity"))},
-        "help": {"text": help_text, "markdown": help_text},
+        # ``text`` is shown verbatim; ``markdown`` is rendered by code-scanning UIs.
+        "help": {"text": help_text, "markdown": neutralize_html(help_text)},
     }
 
     properties: dict[str, Any] = {
