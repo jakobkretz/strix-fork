@@ -971,6 +971,15 @@ class ReportState:
 
         write_run_record(run_dir, self.run_record)
 
+        # Rendered last, from the files just written, so it matches them.
+        if self.vulnerability_reports or self.final_scan_result:
+            try:
+                from strix.report.html_report import write_html_report
+
+                write_html_report(run_dir)
+            except Exception:
+                logger.exception("report.html write failed (non-fatal)")
+
         logger.info("Essential scan data saved to: %s", run_dir)
 
     def _sarif_repository_context(self) -> dict[str, Any] | None:

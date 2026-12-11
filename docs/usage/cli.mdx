@@ -223,6 +223,26 @@ strix -n --retest strix_runs/app-com_1a2b
 strix -n --retest strix_runs/app-com_1a2b/vulnerabilities.json --target https://staging.app.com
 ```
 
+## Exporting Reports
+
+Every run directory gets a self-contained `report.html` (no scripts, no external requests)
+next to `penetration_test_report.md`. `strix report` re-renders it or exports a PDF:
+
+```bash
+# HTML for the latest run, written to its run directory
+strix report
+
+# AES-256 encrypted PDF of a named run; the password is printed once
+strix report app-com_1a2b --format pdf
+
+# Unencrypted PDF to a chosen path (it contains full PoC detail)
+strix report strix_runs/app-com_1a2b --format pdf --no-encrypt -o report.pdf
+```
+
+The report includes the executive summary, attack chains and the compliance mapping
+(OWASP Top 10 2021, CWE Top 25 2024), and each finding with its CVSS 3.1 and, where given,
+CVSS 4.0 rating.
+
 ## Exit Codes
 
 | Code | Meaning |
