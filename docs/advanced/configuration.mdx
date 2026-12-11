@@ -138,6 +138,12 @@ Finding deduplication is a cheap, structured classification task. By default it
 runs on the main model, but you can route it to a smaller/cheaper model without
 affecting the agents that do the actual testing.
 
+A duplicate verdict drops the new finding, so Strix only accepts one the model
+gives with at least 0.7 confidence, and never when the two reports name a
+different endpoint, HTTP method, or CVE. Report text is passed to the model as
+untrusted data. If the check fails (provider error, unreadable answer), the
+finding is kept.
+
 <ParamField path="STRIX_DEDUPE_MODEL" type="string">
   Model used to judge whether a candidate finding duplicates an existing report.
   Falls back to `STRIX_LLM` when unset.
