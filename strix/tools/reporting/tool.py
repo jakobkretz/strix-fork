@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from agents import RunContextWrapper, function_tool
 
+from strix.report.cvss4 import score_cvss4
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy.tools import existing_request_ids
 
@@ -441,6 +442,14 @@ def _collect_update_changes(  # noqa: PLR0912, PLR0915
                 changes["cvss"] = cvss_score
                 changes["severity"] = severity
 
+    cvss4_vector = clean_optional(fields.get("cvss4_vector"))
+    if cvss4_vector is not None:
+        cvss4, cvss4_error = score_cvss4(cvss4_vector)
+        if cvss4_error:
+            errors.append(cvss4_error)
+        else:
+            changes["cvss4"] = cvss4
+
     raw_locations = fields.get("code_locations")
     locations = _normalize_code_locations(raw_locations)
     if locations:
@@ -827,6 +836,7 @@ async def _do_create(
     confidence_rationale: str | None = None,
     fix_verification: str | None = None,
     fix_pr_body: str | None = None,
+    cvss4_vector: str | None = None,
     agent_id: str | None = None,
     agent_name: str | None = None,
 ) -> dict[str, Any]:
@@ -862,6 +872,12 @@ async def _do_create(
         )
 
     errors.extend(_validate_cvss_breakdown(cvss_breakdown))
+    cvss4: dict[str, Any] | None = None
+    cvss4_vector = clean_optional(cvss4_vector)
+    if cvss4_vector is not None:
+        cvss4, cvss4_error = score_cvss4(cvss4_vector)
+        if cvss4_error:
+            errors.append(cvss4_error)
 
     parsed_locations = _normalize_code_locations(code_locations)
     if parsed_locations:
@@ -924,6 +940,7 @@ async def _do_create(
             "fix_effort": fix_effort,
             "cvss": cvss_score,
             "cvss_breakdown": cvss_breakdown,
+            "cvss4": cvss4,
             "endpoint": endpoint,
             "method": method,
             "cve": cve,
@@ -1026,6 +1043,7 @@ async def create_vulnerability_report(
     confidence_rationale: str | None = None,
     fix_verification: str | None = None,
     fix_pr_body: str | None = None,
+    cvss4_vector: str | None = None,
 ) -> str:
     """File a vulnerability report — one report per fully-verified finding.
 
@@ -1313,6 +1331,10 @@ async def create_vulnerability_report(
             critical").
         fix_effort: One of ``trivial`` / ``low`` / ``medium`` / ``high``.
         cvss_breakdown: 8-metric object per the format above.
+        cvss4_vector: Optional CVSS 4.0 base vector in addition to the 3.1
+            breakdown, e.g. ``CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/
+            VA:N/SC:N/SI:N/SA:N``. Scored and shown next to CVSS 3.1; the
+            severity still comes from the 3.1 breakdown.
         endpoint: API path / Git path (e.g. ``/api/login``).
         method: HTTP method when relevant.
         cve: ``CVE-YYYY-NNNNN`` if certain, else omit.
@@ -1475,6 +1497,7 @@ async def create_vulnerability_report(
         http_exchange_ids=http_exchange_ids,
         fix_verification=fix_verification,
         fix_pr_body=fix_pr_body,
+        cvss4_vector=cvss4_vector,
         agent_id=agent_id,
         agent_name=agent_name,
     )
@@ -1511,6 +1534,7 @@ async def update_vulnerability_report(
     fix_verification: str | None = None,
     fix_pr_body: str | None = None,
     contextual_cvss_reasoning: str | None = None,
+    cvss4_vector: str | None = None,
 ) -> str:
     """Revise a vulnerability report that is already filed, keeping its id.
 
@@ -1587,6 +1611,9 @@ async def update_vulnerability_report(
         contextual_cvss_reasoning: Dependency findings only. What you
             observed in this codebase that justifies the contextual
             ``cvss_breakdown``.
+        cvss4_vector: Replacement CVSS 4.0 vector. A revised
+            ``cvss_breakdown`` without one drops the old 4.0 rating, so pass
+            both when the rating changes.
     """
     (
         http_exchange_ids,
@@ -1630,6 +1657,7 @@ async def update_vulnerability_report(
         "fix_verification": fix_verification,
         "fix_pr_body": fix_pr_body,
         "contextual_cvss_reasoning": contextual_cvss_reasoning,
+        "cvss4_vector": cvss4_vector,
     }
     if http_exchange_warning and all(value is None for value in fields.values()):
         return json.dumps(

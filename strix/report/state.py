@@ -89,6 +89,7 @@ UPDATABLE_REPORT_FIELDS = frozenset(
         "fix_effort",
         "cvss",
         "cvss_breakdown",
+        "cvss4",
         "endpoint",
         "method",
         "cve",
@@ -111,7 +112,7 @@ _LOWERCASE_REPORT_FIELDS = frozenset({"severity", "confidence", "fix_effort"})
 _DEPENDENT_REPORT_FIELDS: dict[str, tuple[str, ...]] = {
     "confidence": ("confidence_rationale",),
     "severity": ("severity_change_conditions",),
-    "cvss": ("cvss_breakdown",),
+    "cvss": ("cvss_breakdown", "cvss4"),
     "code_locations": ("fix_verification",),
 }
 
@@ -351,6 +352,7 @@ class ReportState:
         fix_effort: str | None = None,
         cvss: float | None = None,
         cvss_breakdown: dict[str, str] | None = None,
+        cvss4: dict[str, Any] | None = None,
         endpoint: str | None = None,
         method: str | None = None,
         cve: str | None = None,
@@ -405,6 +407,8 @@ class ReportState:
             report["cvss"] = cvss
         if cvss_breakdown:
             report["cvss_breakdown"] = cvss_breakdown
+        if cvss4:
+            report["cvss4"] = cvss4
         if endpoint:
             report["endpoint"] = endpoint.strip()
         if method:

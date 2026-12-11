@@ -19,6 +19,7 @@ from pygments.util import ClassNotFound
 from strix.core.paths import run_record_path
 from strix.core.retest import RETEST_FILENAME
 from strix.report.attack_chains import ATTACK_CHAINS_FILENAME
+from strix.report.cvss4 import format_cvss4
 
 
 if TYPE_CHECKING:
@@ -266,6 +267,8 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
     advisory_cvss = dep_meta.get("advisory_cvss")
     if advisory_cvss is not None and advisory_cvss != cvss:
         metadata.append(("Advisory CVSS", advisory_cvss))
+    if cvss4_text := format_cvss4(report.get("cvss4")):
+        metadata.append(("CVSS 4.0", cvss4_text))
     if dep_meta.get("contextual_cvss_vector"):
         metadata.append(("Contextual CVSS Vector", dep_meta["contextual_cvss_vector"]))
     if report.get("confidence"):
