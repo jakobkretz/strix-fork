@@ -176,6 +176,24 @@ def seed_provisioned_accounts(instructions: str) -> int:
     return sum(register(name, "account", "provisioned") for name in names)
 
 
+def seed_auth_profile_accounts(summaries: Any) -> int:
+    """Register the accounts named in the run's auth profiles as provisioned."""
+    count = 0
+    for entry in summaries or []:
+        if not isinstance(entry, dict):
+            continue
+        # Only a username names an object on the target; a profile name is a label.
+        identifier = str(entry.get("username") or "")
+        if not identifier:
+            continue
+        details = {
+            "auth_profile": str(entry.get("name") or ""),
+            "role": str(entry.get("role") or ""),
+        }
+        count += register(identifier, "account", "provisioned", details={identifier: details})
+    return count
+
+
 def matching_test_objects(text: str) -> list[dict[str, str]]:
     """Registered identifiers that appear in ``text`` as whole tokens."""
     with _lock:

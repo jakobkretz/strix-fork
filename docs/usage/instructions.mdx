@@ -129,3 +129,51 @@ contents do not change the instructions.
 Do not place secrets in a workspace file. The sandbox runs untrusted target
 code, so treat anything you place there as readable by the target.
 </Warning>
+
+## Auth profiles
+
+For authenticated scans, describe your test accounts in a YAML or JSON file and
+pass it with `--auth-profile` instead of writing credentials into the
+instructions. Give two or more roles and Strix tests authorization between them
+(IDOR, broken function-level authorization, privilege escalation).
+
+```yaml auth-profiles.yaml
+profiles:
+  - name: admin
+    role: administrator
+    login_url: https://app.example.com/login
+    username: qa.admin@example.com
+    password_env: STRIX_ADMIN_PASSWORD   # read from the environment at startup
+    totp_secret_env: STRIX_ADMIN_TOTP    # optional, base32 TOTP seed
+  - name: user
+    role: regular user
+    username: qa.user@example.com
+    password: UserPass123
+  - name: api-client
+    role: service account
+    headers:
+      Authorization: Bearer eyJ...
+```
+
+```bash
+export STRIX_ADMIN_PASSWORD=... STRIX_ADMIN_TOTP=...
+strix --target https://app.example.com --auth-profile ./auth-profiles.yaml
+```
+
+Each profile needs a `name` and at least one credential: `password` (or
+`password_env`), `headers`, or `cookies`. The other fields are optional:
+`role`, `login_url`, `username`, `totp_secret` (or `totp_secret_env`), and
+`notes`.
+
+- Agents see each profile's name, role, username, login URL, and which kinds of
+  credential it has. The secrets are not in the prompt, the scan config, or
+  `run.json`.
+- The full profiles, secrets included, are placed in the sandbox at
+  `/workspace/.strix/auth/profiles.json`. With a TOTP seed, Strix also places
+  `/workspace/.strix/auth/totp.py`, which prints the current code.
+- Usernames are registered as test objects, so the safety check treats them as
+  this test's own accounts.
+- `--resume` reads the same files again. Values from `*_env` variables are never
+  stored, so export them again before you resume.
+
+Use only accounts created for testing.

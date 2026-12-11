@@ -391,6 +391,7 @@ async def run_strix_scan(
     from strix.tools.notes.tools import hydrate_notes_from_disk
     from strix.tools.test_objects.tools import (
         hydrate_test_objects_from_disk,
+        seed_auth_profile_accounts,
         seed_provisioned_accounts,
     )
     from strix.tools.threat_model.tools import hydrate_threat_models_from_disk
@@ -400,6 +401,7 @@ async def run_strix_scan(
     hydrate_notes_from_disk(state_dir)
     hydrate_test_objects_from_disk(state_dir)
     seed_provisioned_accounts(str(scan_config.get("user_instructions") or ""))
+    seed_auth_profile_accounts(scan_config.get("auth_profiles"))
     hydrate_coverage_from_disk(state_dir)
     hydrate_threat_models_from_disk(state_dir)
 

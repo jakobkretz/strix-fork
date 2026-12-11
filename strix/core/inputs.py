@@ -19,6 +19,7 @@ from strix.config.models import (
     request_timeout_extra_args,
     routes_through_litellm,
 )
+from strix.core.auth_profiles import render_auth_profiles_section
 from strix.core.sessions import scrub_images_from_items
 
 
@@ -170,6 +171,7 @@ def build_root_task(scan_config: dict[str, Any]) -> str:
     has_scope = bool(parts)
 
     parts.extend(_render_workspace_files(scan_config))
+    parts.extend(render_auth_profiles_section(scan_config.get("auth_profiles")))
 
     if not has_scope and user_instructions:
         # Neither a target nor a directory, but there is an instruction: the user
