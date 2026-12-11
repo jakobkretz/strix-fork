@@ -17,6 +17,7 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
 from strix.core.paths import run_record_path
+from strix.core.retest import RETEST_FILENAME
 
 
 if TYPE_CHECKING:
@@ -143,6 +144,14 @@ def write_executive_report(run_dir: Path, final_scan_result: str) -> None:
         f.write(f"**Generated:** {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}\n\n")
         f.write(f"{final_scan_result}\n")
     logger.info("Saved final penetration test report to: %s", path)
+
+
+def write_retest(run_dir: Path, document: dict[str, Any]) -> None:
+    """Write ``retest.json``: the verdict for every re-tested finding."""
+    atomic_write_text(
+        run_dir / RETEST_FILENAME,
+        json.dumps(document, ensure_ascii=False, indent=2, default=str),
+    )
 
 
 def write_vulnerabilities(
