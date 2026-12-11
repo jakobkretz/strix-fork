@@ -935,6 +935,7 @@ def make_child_factory(
     proxy_tools: bool = True,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
     effort_levels: int = 0,
+    extra_tools: Sequence[Tool] | None = None,
 ) -> Any:
     """Return the runner-owned builder used by ``spawn_child_agent``.
 
@@ -962,6 +963,7 @@ def make_child_factory(
             proxy_tools=proxy_tools,
             select_tools=select_tools,
             effort_levels=effort_levels,
+            extra_tools=extra_tools,
         )
 
     return _factory

@@ -19,6 +19,7 @@ from strix.report.sarif import write_sarif
 from strix.report.writer import (
     read_run_record,
     write_executive_report,
+    write_retest,
     write_run_record,
     write_vulnerabilities,
 )
@@ -848,6 +849,24 @@ class ReportState:
             logger.exception("coverage document build failed (non-fatal)")
             return None
 
+    def _retest_document(self) -> dict[str, Any] | None:
+        """Assemble the re-test verdicts, or None outside re-test mode.
+
+        Like coverage, a failure here is logged and must not cost the caller
+        its findings.
+        """
+        retest = (self.scan_config or {}).get("retest")
+        if not retest:
+            return None
+        try:
+            from strix.core.retest import build_retest_document
+            from strix.tools.retest.tools import get_retest_results
+
+            return build_retest_document(retest, get_retest_results())
+        except Exception:
+            logger.exception("retest document build failed (non-fatal)")
+            return None
+
     def _save_artifacts(self) -> None:
         """Write scan artifacts under ``run_dir``; a write failure is logged."""
         try:
@@ -868,8 +887,20 @@ class ReportState:
             except OSError:
                 logger.exception("coverage.json write failed (non-fatal)")
 
+        retest = self._retest_document()
+        if retest is not None:
+            try:
+                write_retest(run_dir, retest)
+            except OSError:
+                logger.exception("retest.json write failed (non-fatal)")
+
         if self.final_scan_result:
-            write_executive_report(run_dir, self.final_scan_result)
+            report = self.final_scan_result
+            if retest is not None:
+                from strix.core.retest import render_retest_markdown
+
+                report = f"{report.rstrip()}\n\n{render_retest_markdown(retest)}"
+            write_executive_report(run_dir, report)
 
         # An index is written for an empty list too once a report was
         # deleted, or the CSV/JSON on disk would still list it.

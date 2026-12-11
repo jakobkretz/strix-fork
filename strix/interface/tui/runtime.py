@@ -17,6 +17,7 @@ from strix.config import load_settings, persist_current
 from strix.core.agents import AgentCoordinator
 from strix.core.auth_profiles import auth_profile_sandbox_files, summarize_auth_profiles
 from strix.core.hooks import BudgetExceededError
+from strix.core.retest import retest_sandbox_files, retest_scan_config
 from strix.core.runner import run_strix_scan
 from strix.interface.scan_setup import (
     build_targets_info,
@@ -119,6 +120,7 @@ class GoTuiRuntime:
             "auth_profiles": summarize_auth_profiles(
                 getattr(self.args, "auth_profiles", None) or []
             ),
+            "retest": retest_scan_config(getattr(self.args, "retest_source", None)),
             "scope_mode": self.args.scope_mode,
             "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,
@@ -246,6 +248,7 @@ class GoTuiRuntime:
                 extra_files=[
                     *read_workspace_files(getattr(self.args, "workspace_files", None)),
                     *auth_profile_sandbox_files(getattr(self.args, "auth_profiles", None) or []),
+                    *retest_sandbox_files(getattr(self.args, "retest_source", None)),
                 ],
                 coordinator=self.coordinator,
                 interactive=True,

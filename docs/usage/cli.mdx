@@ -65,6 +65,19 @@ strix (--target <target> | --target-list <path>) [options]
   [Auth profiles](/usage/instructions#auth-profiles).
 </ParamField>
 
+<ParamField path="--retest" type="string">
+  Re-test the findings of an earlier run instead of starting a new assessment.
+  Pass that run's directory (for example `strix_runs/<run-name>`) or its
+  `vulnerabilities.json`. Without `--target`, the earlier run's targets are used.
+  Agents reproduce each finding from its report and record one verdict:
+  `fixed`, `still_vulnerable`, `not_reproducible`, or `inconclusive`. The
+  verdicts are written to `retest.json` and appended to
+  `penetration_test_report.md` as "Re-test Results"; a finding with no verdict is
+  listed as `not_retested`. Findings that are still vulnerable are filed again,
+  so a headless re-test exits `2` while any remain. `--resume` keeps the verdicts
+  recorded so far.
+</ParamField>
+
 <ParamField path="--scan-mode, -m" type="string" default="deep">
   Scan depth: `quick`, `standard`, or `deep`.
 </ParamField>
@@ -190,6 +203,10 @@ strix --target https://app.com --workspace-file ./openapi.yaml:specs/openapi.yam
 
 # Authenticated scan with two roles
 strix --target https://app.com --auth-profile ./auth-profiles.yaml
+
+# Re-test last week's findings after a fix (same targets), or against staging
+strix -n --retest strix_runs/app-com_1a2b
+strix -n --retest strix_runs/app-com_1a2b/vulnerabilities.json --target https://staging.app.com
 ```
 
 ## Exit Codes

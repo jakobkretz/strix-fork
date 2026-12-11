@@ -225,6 +225,25 @@ def _compose_root_instructions_override(
     )
 
 
+def _configure_retest(scan_config: dict[str, Any], state_dir: Path) -> list[Tool]:
+    """Start the re-test ledger and return the tools a re-test run adds.
+
+    Always resets the ledger, so a run that is not a re-test never sees
+    verdicts left over from an earlier run in the same process.
+    """
+    from strix.core.retest import as_list, as_mapping
+    from strix.tools.retest.tools import configure_retest_ledger, record_retest_result
+
+    retest = as_mapping(scan_config.get("retest")) or {}
+    entries = (as_mapping(raw) or {} for raw in as_list(retest.get("findings")))
+    ids = [str(entry["id"]) for entry in entries if entry.get("id")]
+    if not ids:
+        configure_retest_ledger(None, [])
+        return []
+    configure_retest_ledger(state_dir, ids)
+    return [record_retest_result]
+
+
 def _effort_model(models: Sequence[str], effort: int | None) -> str:
     """The model at ``effort``, counted from 1. A single model takes any effort."""
     if len(models) == 1:
@@ -404,6 +423,7 @@ async def run_strix_scan(
     seed_auth_profile_accounts(scan_config.get("auth_profiles"))
     hydrate_coverage_from_disk(state_dir)
     hydrate_threat_models_from_disk(state_dir)
+    retest_tools = _configure_retest(scan_config, state_dir)
 
     root_id: str | None = None
     if is_resume:
@@ -631,6 +651,7 @@ async def run_strix_scan(
             proxy_tools=proxy,
             select_tools=select_tools,
             effort_levels=effort_levels,
+            extra_tools=retest_tools,
         )
 
         if not is_resume:
@@ -656,6 +677,7 @@ async def run_strix_scan(
             select_tools=select_tools,
             # A sub-agent picks an effort for each of its own sub-agents too.
             effort_levels=effort_levels,
+            extra_tools=retest_tools,
         )
         child_agent_builder = child_factory_for(
             chat_completions_tools=chat_completions_tools,
