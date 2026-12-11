@@ -19,6 +19,7 @@ from strix.report.sarif import write_sarif
 from strix.report.writer import (
     read_run_record,
     write_attack_chains,
+    write_compliance,
     write_executive_report,
     write_retest,
     write_run_record,
@@ -920,8 +921,22 @@ class ReportState:
             except OSError:
                 logger.exception("attack_chains.json write failed (non-fatal)")
 
+        compliance: dict[str, Any] | None = None
+        if self.vulnerability_reports:
+            try:
+                from strix.report.compliance import build_compliance_document
+
+                compliance = build_compliance_document(self.vulnerability_reports)
+                write_compliance(run_dir, compliance)
+            except Exception:
+                logger.exception("compliance.json write failed (non-fatal)")
+
         if self.final_scan_result:
             report = self.final_scan_result
+            if compliance is not None:
+                from strix.report.compliance import render_compliance_markdown
+
+                report = f"{report.rstrip()}\n\n{render_compliance_markdown(compliance)}"
             if chains is not None:
                 from strix.report.attack_chains import render_attack_chains_markdown
 
