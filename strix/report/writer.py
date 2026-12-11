@@ -19,6 +19,7 @@ from pygments.util import ClassNotFound
 from strix.core.paths import run_record_path
 from strix.core.retest import RETEST_FILENAME
 from strix.report.attack_chains import ATTACK_CHAINS_FILENAME
+from strix.report.compliance import COMPLIANCE_FILENAME, map_finding, owasp_label
 from strix.report.cvss4 import format_cvss4
 
 
@@ -156,6 +157,14 @@ def write_retest(run_dir: Path, document: dict[str, Any]) -> None:
     )
 
 
+def write_compliance(run_dir: Path, document: dict[str, Any]) -> None:
+    """Write ``compliance.json``: findings mapped to OWASP Top 10 and CWE Top 25."""
+    atomic_write_text(
+        run_dir / COMPLIANCE_FILENAME,
+        json.dumps(document, ensure_ascii=False, indent=2, default=str),
+    )
+
+
 def write_attack_chains(run_dir: Path, document: dict[str, Any]) -> None:
     """Write ``attack_chains.json``: findings that combine into larger attacks."""
     atomic_write_text(
@@ -271,6 +280,8 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
         metadata.append(("CVSS 4.0", cvss4_text))
     if dep_meta.get("contextual_cvss_vector"):
         metadata.append(("Contextual CVSS Vector", dep_meta["contextual_cvss_vector"]))
+    if owasp := owasp_label(map_finding(report)["owasp_top10_2021"]):
+        metadata.append(("OWASP Top 10 (2021)", owasp))
     if report.get("confidence"):
         metadata.append(("Confidence", str(report["confidence"]).title()))
     if report.get("fix_effort"):
