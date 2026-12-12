@@ -16,7 +16,7 @@ from strix.report.dedupe import (
     check_duplicate,
 )
 from strix.report.state import ReportRollbackError, ReportState, set_global_report_state
-from strix.report.writer import write_run_record
+from strix.report.writer import write_run_record, write_vulnerabilities
 from strix.tools.finish.tool import finish_scan
 from strix.tools.reporting import tool as reporting_tool
 from strix.tools.reporting.tool import (
@@ -2468,3 +2468,28 @@ async def test_delete_tool_carries_the_caller_identity(report_state: ReportState
     assert history[0]["agent_id"] == "aaaa1111"
     assert history[0]["agent_name"] == "Recon Agent"
     assert "update_vulnerability_report" in delete_vulnerability_report.description
+
+
+def test_delete_rolls_back_when_the_index_cannot_be_rewritten(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Labelling the failed index for run.json must not swallow it: the delete
+    still fails and the report stays filed."""
+    run_dir = _seed_saved_report(report_state)
+    original = dict(report_state.vulnerability_reports[0])
+    attempts = 0
+
+    def write_index_once_failing(*args: Any, **kwargs: Any) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OSError(28, "No space left on device")
+        write_vulnerabilities(*args, **kwargs)
+
+    monkeypatch.setattr("strix.report.state.write_vulnerabilities", write_index_once_failing)
+
+    result = _do_delete(report_id="vuln-0009", delete_reason="Disproved.", agent_id="aaaa1111")
+
+    assert result["success"] is False
+    assert "No space left on device" in result["error"]
+    _assert_report_still_filed(report_state, run_dir, original)
