@@ -40,6 +40,8 @@ datas += collect_data_files('tiktoken')
 datas += collect_data_files('tiktoken_ext')
 
 datas += collect_data_files('litellm')
+# python-docx ships its default parts (styles, header/footer XML) as data files.
+datas += collect_data_files('docx')
 
 datas += collect_data_files('agents', includes=['**/*.md', '**/*.jinja', '**/*.json'])
 
@@ -157,6 +159,14 @@ hiddenimports = [
     'reportlab.platypus',
     'pypdf',
     'cryptography',
+
+    # DOCX template export (docx_report imports these lazily)
+    'docxtpl',
+    'docx',
+    'lxml.etree',
+    'jinja2.sandbox',
+    'strix.report.docx_report',
+    'strix.report.run_data',
     'strix.runtime',
     'strix.runtime.backends',
     'strix.runtime.caido_bootstrap',

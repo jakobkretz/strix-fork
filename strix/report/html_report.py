@@ -65,7 +65,7 @@ class ReportDataError(RuntimeError):
     """A run file exists but cannot be read, so a report would be wrong."""
 
 
-def _load_json(path: Path, default: Any) -> Any:
+def load_json(path: Path, default: Any) -> Any:
     """Parse ``path``; a missing file gives ``default``.
 
     An unreadable or corrupt file raises instead: rendering it as empty would
@@ -90,11 +90,11 @@ def _severity(value: Any) -> str:
 
 def render_html_report(run_dir: Path) -> str:
     """The full report for ``run_dir`` as one HTML document."""
-    record = as_mapping(_load_json(run_record_path(run_dir), {})) or {}
+    record = as_mapping(load_json(run_record_path(run_dir), {})) or {}
     vulns: list[dict[str, Any]] = [
         entry
         for entry in (
-            as_mapping(raw) for raw in as_list(_load_json(run_dir / "vulnerabilities.json", []))
+            as_mapping(raw) for raw in as_list(load_json(run_dir / "vulnerabilities.json", []))
         )
         if entry is not None
     ]

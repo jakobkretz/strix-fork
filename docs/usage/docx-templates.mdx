@@ -1,0 +1,113 @@
+---
+title: "DOCX Templates"
+description: "Fill your own Word report template with a run's results"
+---
+
+`strix report --format docx --template <file.docx>` fills a Word template you provide with
+the results of a finished run. Your template controls layout, branding, headers, tables and
+wording; Strix only supplies the values. Filling is deterministic: no model is involved, and the
+same run and template always give the same document.
+
+```bash
+strix report app-com_1a2b --format docx --template company-template.docx -o report.docx
+```
+
+## Writing a template
+
+Write the template in Word as usual and put fields where values belong. The syntax is
+[Jinja](https://jinja.palletsprojects.com/templates/), processed by
+[docxtpl](https://docxtpl.readthedocs.io/):
+
+| Syntax | Use |
+|---|---|
+| `{{ scan.run_name }}` | Insert a value. Format it (bold, font, colour) like any text. |
+| `{%p for f in findings %}` … `{%p endfor %}` | Repeat paragraphs. Put each tag on its own paragraph. |
+| `{%tr for f in findings %}` … `{%tr endfor %}` | Repeat table rows. Put each tag in its own row. |
+| `{%p if has_attack_chains %}` … `{%p endif %}` | Show a section only when it has content. |
+| `{% if loc.original %}(original){% endif %}` | Inline condition inside one paragraph. |
+
+A minimal findings section:
+
+```text
+Findings ({{ counts.total }}: {{ counts.critical }} critical, {{ counts.high }} high)
+{%p for f in findings %}
+{{ f.number }}. {{ f.title }} [{{ f.severity_upper }}, CVSS {{ f.cvss_score }}]
+{%p for p in f.description_paragraphs %}
+{{ p }}
+{%p endfor %}
+Affected:
+{%p for loc in f.affected_locations %}
+• {{ loc.label }}{% if loc.original %} (original finding){% endif %}
+{%p endfor %}
+Remediation: {{ f.remediation }}
+{%p endfor %}
+```
+
+Text fields come as plain text with Markdown removed (`description`), and as a list of
+paragraphs (`description_paragraphs`) to loop over. Style a paragraph in Word, for example
+with a monospace style for `poc_code`.
+
+## Field reference
+
+**Run**
+
+| Field | Content |
+|---|---|
+| `scan.run_name`, `scan.status`, `scan.start_time`, `scan.end_time` | Run identity and timing |
+| `scan.targets` | List of scanned targets |
+| `scan.generated_at`, `scan.strix_version` | When and by which version the document was made |
+| `scan.incomplete` | `true` when the run did not complete or some output files failed |
+| `scan.artifact_errors` | List of output files that could not be written, with the error |
+| `counts.critical` … `counts.info`, `counts.total` | Findings per severity |
+| `counts_list` | `[{severity, label, count}]` for a severity table |
+| `executive_summary`, `methodology`, `technical_analysis`, `recommendations` | Closing sections (each also as `*_paragraphs`) |
+| `has_findings`, `has_compliance`, `has_attack_chains`, `has_retest` | Flags for optional sections |
+
+**Each finding** (`findings`, sorted critical first)
+
+| Field | Content |
+|---|---|
+| `number`, `id`, `title`, `severity`, `severity_upper` | Identity and rating |
+| `cvss_score`, `cvss4`, `cve`, `cwe`, `owasp` | Classification |
+| `target`, `endpoint`, `method`, `confidence`, `found_at` | Where and how sure |
+| `description`, `impact`, `evidence`, `technical_analysis`, `poc_description`, `remediation`, `fix_verification` | Text, each also as `*_paragraphs` |
+| `poc_code`, `poc_language` | Proof-of-concept code without Markdown fences |
+| `affected_locations` | `[{index, label, title, files, evidence, original}]`: the original location first, then every location with the same root cause |
+| `has_multiple_locations` | `true` when one fix covers several locations |
+
+**Optional sections**
+
+| Field | Content |
+|---|---|
+| `compliance.owasp_categories` | `[{code, title, finding_ids, count}]` (OWASP Top 10 2021) |
+| `compliance.unmapped`, `compliance.note` | Findings without a mapping, and the mapping note |
+| `attack_chains` | `[{id, title, severity, narrative, escalates, findings: [{id, title, severity, missing}]}]` |
+| `retest.source`, `retest.summary`, `retest.findings` | Re-test verdicts: `[{id, title, severity, status, evidence}]` |
+
+## Errors and warnings
+
+- A field the template uses but Strix does not provide renders empty, and the export lists it
+  as a warning. Pass `--strict` to fail instead, which is useful in CI.
+- A syntax error in a tag fails the export with the message and the text near the problem.
+- If the run recorded output files that could not be written (`artifact_errors` in
+  `run.json`), the export warns, and `scan.incomplete` is `true` so the template can say so.
+
+## Security
+
+Templates can come from other people, so Strix renders them in a Jinja sandbox. Access to
+Python internals renders empty and is reported. Macro documents (`.docm`, `vbaProject.bin`),
+files over 10 MB, and archives that unpack to unsafe sizes are rejected. Values are stripped
+of characters Word cannot store and capped at 20,000 characters.
+
+The sandbox stops code execution, not every waste of resources: a hostile template can
+still make the export slow or use a lot of memory, for example with deeply nested loops.
+Treat templates from unknown sources like any other document with active content.
+
+The output is **not encrypted** and contains full proof-of-concept detail, unlike the default
+PDF export. Store and share it deliberately. Content that already is in
+the template (images, hidden text, document properties) is carried into the output.
+
+## License note
+
+DOCX export uses [docxtpl](https://github.com/elapouya/python-docx-template), licensed under
+LGPL-2.1, together with python-docx and lxml.

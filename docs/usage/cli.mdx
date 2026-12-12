@@ -239,7 +239,15 @@ strix report app-com_1a2b --format pdf
 
 # Unencrypted PDF to a chosen path (it contains full PoC detail)
 strix report strix_runs/app-com_1a2b --format pdf --no-encrypt -o report.pdf
+
+# Fill your own Word template (unencrypted; see DOCX Templates)
+strix report app-com_1a2b --format docx --template company-template.docx -o report.docx
 ```
+
+`--format docx` fills a Word template you provide. Strix supplies the fields and your
+template decides layout, branding, and wording. A field the template uses but Strix does
+not provide renders empty and is listed as a warning; add `--strict` to fail instead.
+See [DOCX Templates](/usage/docx-templates) for the field reference.
 
 The report includes the executive summary, attack chains and the compliance mapping
 (OWASP Top 10 2021, CWE Top 25 2024), and each finding with its CVSS 3.1 and, where given,
