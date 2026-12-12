@@ -304,6 +304,7 @@ def build_template_context(run: RunData, *, generated_at: str | None = None) -> 
             "targets": [t for t in targets if t],
             "generated_at": generated_at or datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
             "strix_version": _strix_version(),
+            "report_language": clean_text(record.get("report_language") or "English", 50),
             "incomplete": bool(errors) or record.get("status") != "completed",
             "artifact_errors": errors,
         },

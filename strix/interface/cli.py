@@ -101,6 +101,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "auth_profiles": summarize_auth_profiles(getattr(args, "auth_profiles", None) or []),
         "retest": retest_scan_config(getattr(args, "retest_source", None)),
         "rate_limit": getattr(args, "rate_limit", None),
+        "report_language": getattr(args, "report_language", None),
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),

@@ -78,6 +78,17 @@ strix (--target <target> | --target-list <path>) [options]
   result.
 </ParamField>
 
+<ParamField path="--report-language" type="string">
+  Language the agents write the report in: finding titles, descriptions, impact,
+  remediation, attack chain narratives, and the executive summary. Accepts a name or a
+  code (`German`, `de`, `fr`, `pt-BR`, `日本語`). Code, payloads, HTTP requests, URLs,
+  identifiers (CVE, CWE, CVSS vectors), and fixed values such as severity stay as they
+  are, so filters, SARIF and CI thresholds keep working. Fixed headings in the Markdown,
+  HTML, and PDF reports stay English; a [DOCX template](/usage/docx-templates) can carry
+  your own headings. Default: English, or `STRIX_REPORT_LANGUAGE`. `--resume` keeps the
+  language unless you pass a new one.
+</ParamField>
+
 <ParamField path="--retest" type="string">
   Re-test the findings of an earlier run instead of starting a new assessment.
   Pass that run's directory (for example `strix_runs/<run-name>`) or its
@@ -219,6 +230,9 @@ strix --target https://app.com --auth-profile ./auth-profiles.yaml
 
 # Gentle scan of a production system: at most 2 requests per second
 strix -n --target https://app.com --rate-limit 2
+
+# Findings and summary written in German
+strix -n --target https://app.com --report-language de
 
 # Re-test last week's findings after a fix (same targets), or against staging
 strix -n --retest strix_runs/app-com_1a2b
