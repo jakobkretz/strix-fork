@@ -47,6 +47,9 @@ dependencies = [
   "caido-sdk-client>=0.2.0",
   "markdown-it-py>=3.0.0",
   "reportlab>=4.0",
+  "docxtpl>=0.20,<1",
+  # Renders user-supplied DOCX templates in its sandbox; 3.1.6 fixes the known escapes.
+  "jinja2>=3.1.6",
   "pypdf>=5.0",
   # Cap <49: 49.x drops the universal2 macOS wheel (arm64-only), which breaks
   # the Intel macOS (macos-x86_64) release build's `uv sync --frozen`.
@@ -139,6 +142,9 @@ module = [
     "pydantic_settings.*",
     "reportlab.*",
     "pypdf.*",
+    "docxtpl.*",
+    "docx.*",
+    "lxml.*",
     "yaml.*",
     "pygments.*",
 ]
@@ -257,6 +263,8 @@ ignore = [
 "strix/interface/cloud/payment_proxy.py" = ["N802"]
 # Lazy telemetry import to avoid importing PostHog before the viewer starts.
 "strix/interface/viewer/cli.py" = ["PLC0415"]
+# docxtpl, lxml and jinja2 load only when a DOCX export runs, keeping CLI start-up fast.
+"strix/report/docx_report.py" = ["PLC0415"]
 # Lazy imports inside functions to avoid circular dependency with
 # strix.telemetry / strix.report.dedupe / cvss.
 "strix/tools/notes/tools.py" = ["PLC0415", "TC002"]
