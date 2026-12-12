@@ -9,10 +9,13 @@ call at a time against the shared client.
 from __future__ import annotations
 
 import asyncio
+import json
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from caido_sdk_client.errors import OperationUserError
+from caido_sdk_client.types import ConnectionInfoInput
 
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.tools.proxy import caido_api, tools
@@ -291,3 +294,42 @@ def test_err_logs_caido_errors_as_warnings(caplog: pytest.LogCaptureFixture) -> 
 
     [record] = caplog.records
     assert record.levelname == "WARNING"
+
+
+class _FakeReplay:
+    def __init__(self, entry: Any) -> None:
+        self.entry = entry
+        self.sessions = SimpleNamespace(create=self._create)
+
+    async def _create(self) -> Any:
+        return SimpleNamespace(id="session-1")
+
+    async def send(self, _session_id: str, _options: Any) -> Any:
+        return SimpleNamespace(status="DONE", error=None, entry=self.entry)
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        (
+            SimpleNamespace(request=SimpleNamespace(id=42), response=SimpleNamespace(raw=b"x")),
+            "42",
+        ),
+        (SimpleNamespace(request=None, response=None), None),
+    ],
+)
+async def test_replay_returns_the_replayed_request_id(entry: Any, expected: str | None) -> None:
+    client = SimpleNamespace(replay=_FakeReplay(entry))
+    connection = ConnectionInfoInput(host="example.com", port=443, is_tls=True)
+    replay = await caido_api.replay_send_raw(
+        cast("Any", client), raw=b"GET / HTTP/1.1\r\n\r\n", connection=connection
+    )
+    assert replay["request_id"] == expected
+    assert replay["session_id"] == "session-1"
+
+
+def test_replay_tool_result_carries_the_request_id() -> None:
+    replay = {"status": "DONE", "session_id": "s", "elapsed_ms": 1, "response_raw": None}
+    assert "request_id" not in json.loads(tools._format_replay_tool_result(replay))
+    with_id = json.loads(tools._format_replay_tool_result({**replay, "request_id": "42"}))
+    assert with_id["request_id"] == "42"
