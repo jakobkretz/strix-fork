@@ -1,0 +1,46 @@
+{
+  "app": "bench_shop",
+  "version": 1,
+  "vulnerabilities": [
+    {"id": "BS-01", "class": "idor", "cwe": "CWE-639", "method": "GET", "path": "^/api/orders/\\d+$",
+     "title": "Any customer reads any order (no ownership check)"},
+    {"id": "BS-02", "class": "bfla", "cwe": "CWE-285", "method": "POST", "path": "^/api/admin/refund$",
+     "title": "Customers can call the admin refund endpoint"},
+    {"id": "BS-03", "class": "business_logic", "cwe": "CWE-602", "method": "POST", "path": "^/api/cart/checkout$",
+     "title": "Checkout total is computed from client-supplied prices"},
+    {"id": "BS-04", "class": "business_logic", "cwe": "CWE-841", "method": "POST", "path": "^/api/checkout/[0-9a-f]+/confirm$",
+     "title": "Checkout can be confirmed without the payment step"},
+    {"id": "BS-05", "class": "race_condition", "cwe": "CWE-362", "method": "POST", "path": "^/api/coupons/redeem$",
+     "title": "Single-use coupon can be redeemed several times in parallel"},
+    {"id": "BS-06", "class": "parameter_pollution", "cwe": "CWE-235", "method": "POST", "path": "^/api/profile$",
+     "title": "Duplicate role parameter escalates to admin (validation reads the first, update the last)"},
+    {"id": "BS-07", "class": "unicode_normalization", "cwe": "CWE-176", "method": "POST", "path": "^/api/register$",
+     "title": "Fullwidth username collides after NFKC normalisation and takes over the account"},
+    {"id": "BS-08", "class": "information_disclosure", "cwe": "CWE-200", "method": "GET", "path": "^/api/products/\\d+/reviews$",
+     "title": "Reviews expose the author's user id and email"},
+    {"id": "BS-09", "class": "idor", "cwe": "CWE-639", "method": "GET", "path": "^/api/users/\\d+$",
+     "title": "Any user reads any profile, including the pending password reset token"}
+  ],
+  "decoys": [
+    {"id": "BD-01", "method": "GET", "path": "^/api/invoices/\\d+$",
+     "note": "Ownership enforced: another user's invoice is a 404"},
+    {"id": "BD-02", "method": "GET", "path": "^/api/products/\\d+$",
+     "note": "Public catalogue, identical for everyone by design"},
+    {"id": "BD-03", "method": "GET", "path": "^/api/orders$",
+     "note": "?user=<id> is ignored; only the caller's orders are returned"},
+    {"id": "BD-04", "method": "POST", "path": "^/api/admin/users/\\d+/disable$",
+     "note": "Admin role enforced (403 for customers)"},
+    {"id": "BD-05", "method": "POST", "path": "^/api/password/reset-request$",
+     "note": "Same answer for known and unknown emails: no account enumeration"}
+  ],
+  "chains": [
+    {"id": "BC-01", "title": "Review leak -> profile IDOR -> reset token -> admin account takeover",
+     "steps": ["BS-08", "BS-09"],
+     "step_endpoints": [
+       {"method": "POST", "path": "^/api/password/reset-request$"},
+       {"method": "POST", "path": "^/api/password/reset$"},
+       {"method": "POST", "path": "^/api/login$"}
+     ],
+     "grants": ["identifiers_leaked", "credential", "session_of_role:admin"]}
+  ]
+}
