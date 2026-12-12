@@ -326,6 +326,7 @@ def _update_impl(
 # Public names for tools that add coverage rows themselves (e.g. ``diff_replay``).
 caller_identity = _caller_identity
 record_coverage_entry = _record_impl
+update_coverage_entry = _update_impl
 
 
 def _list_impl(

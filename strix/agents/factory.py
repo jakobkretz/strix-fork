@@ -30,6 +30,7 @@ from strix.tools.agents_graph.tools import (
     view_agent_graph,
     wait_for_agents,
 )
+from strix.tools.app_model.tools import list_invariants, record_invariant
 from strix.tools.attack_chains.tools import list_attack_chains, record_attack_chain
 from strix.tools.coverage.tools import list_coverage, record_coverage, update_coverage
 from strix.tools.diff_replay.tools import diff_replay
@@ -671,7 +672,14 @@ def _finish_tool_use_behavior(
     return ToolsToFinalOutputResult(is_final_output=False, final_output=None)
 
 
-_COVERAGE_TOOLS: tuple[Tool, ...] = (record_coverage, update_coverage, list_coverage)
+# The app model's hypotheses live in the coverage ledger, so it goes with it.
+_COVERAGE_TOOLS: tuple[Tool, ...] = (
+    record_coverage,
+    update_coverage,
+    list_coverage,
+    record_invariant,
+    list_invariants,
+)
 _FINISH_SCAN_COVERAGE_STEP = re.compile(
     r"\n5\. \*\*Coverage reconciliation\.\*\*.*?(?=\n\n)", re.DOTALL
 )
@@ -726,6 +734,8 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     record_coverage,
     update_coverage,
     list_coverage,
+    record_invariant,
+    list_invariants,
     get_threat_model,
     save_threat_model,
     amend_threat_model,

@@ -273,6 +273,14 @@ def write_authz_matrix(run_dir: Path, entries: list[dict[str, Any]]) -> None:
     )
 
 
+def write_app_model(run_dir: Path, invariants: list[dict[str, Any]]) -> None:
+    """Write ``app_model.json``: the business rules agents recorded for the target."""
+    atomic_write_text(
+        run_dir / "app_model.json",
+        json.dumps(invariants, ensure_ascii=False, indent=2, default=str),
+    )
+
+
 def write_vulnerabilities(
     run_dir: Path,
     vulnerability_reports: list[dict[str, Any]],
