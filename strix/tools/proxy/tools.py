@@ -476,6 +476,10 @@ async def repeat_request(
             - ``headers`` — dict of headers to add/update.
             - ``body`` — replace the body string entirely.
             - ``cookies`` — dict of cookies to add/update.
+
+    Returns the response plus ``request_id``: the replayed request's own id in
+    proxy history, which ``view_request`` and ``repeat_request`` accept like
+    any captured request (for example to repeat a modified request again).
     """
     mods = modifications or {}
 
@@ -561,6 +565,8 @@ def _format_replay_tool_result(replay: dict[str, Any]) -> str:
         "elapsed_ms": replay["elapsed_ms"],
         "response": response,
     }
+    if replay.get("request_id"):
+        payload["request_id"] = replay["request_id"]
     if replay.get("error"):
         payload["error"] = replay["error"]
     return json.dumps(payload, ensure_ascii=False, default=str)

@@ -358,6 +358,7 @@ async def replay_send_raw(
         elapsed_ms = int((time.time() - started) * 1000)
         return {
             "session_id": str(session.id),
+            "request_id": None,
             "status": "ERROR",
             "error": (
                 f"Caido replay dispatch did not complete within "
@@ -371,8 +372,13 @@ async def replay_send_raw(
     elapsed_ms = int((time.time() - started) * 1000)
     response = getattr(result.entry, "response", None)
     response_raw = getattr(response, "raw", None) if response is not None else None
+    # The replayed request lands in Caido history under its own id, so the
+    # agent can view, diff or repeat it like any captured request.
+    request = getattr(result.entry, "request", None)
+    request_id = getattr(request, "id", None) if request is not None else None
     return {
         "session_id": str(session.id),
+        "request_id": str(request_id) if request_id is not None else None,
         "status": result.status,
         "error": result.error,
         "elapsed_ms": elapsed_ms,
