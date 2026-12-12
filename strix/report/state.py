@@ -18,6 +18,7 @@ from strix.report.pricing import resolve_litellm_model
 from strix.report.sarif import write_sarif
 from strix.report.writer import (
     read_run_record,
+    write_app_model,
     write_attack_chains,
     write_authz_matrix,
     write_compliance,
@@ -967,6 +968,15 @@ class ReportState:
                 write_authz_matrix(run_dir, matrix)
         except Exception as exc:  # noqa: BLE001 - logged by _note_artifact_error
             self._note_artifact_error("authz_matrix.json", exc)
+
+        try:
+            from strix.tools.app_model.tools import get_invariants
+
+            invariants = get_invariants()
+            if invariants:
+                write_app_model(run_dir, invariants)
+        except Exception as exc:  # noqa: BLE001 - logged by _note_artifact_error
+            self._note_artifact_error("app_model.json", exc)
 
         compliance: dict[str, Any] | None = None
         if self.vulnerability_reports:
