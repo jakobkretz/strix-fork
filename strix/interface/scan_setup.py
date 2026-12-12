@@ -359,6 +359,8 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "retest_path": getattr(args, "retest_path", None),
         # Persisted so --resume keeps the operator's request ceiling.
         "rate_limit": getattr(args, "rate_limit", None),
+        # Persisted so --resume keeps writing the report in the same language.
+        "report_language": getattr(args, "report_language", None),
         # Persisted so --resume can remount the workspace: it is not a target,
         # so it cannot be rebuilt from targets_info.
         "workspace_mount": getattr(args, "workspace_mount", None),

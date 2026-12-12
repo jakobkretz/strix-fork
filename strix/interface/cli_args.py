@@ -12,6 +12,7 @@ from strix.config import apply_config_override
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.auth_profiles import load_auth_profiles
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
+from strix.core.report_language import REPORT_LANGUAGE_ENV, normalize_report_language
 from strix.core.retest import load_retest_source
 from strix.core.traffic import MAX_RATE_LIMIT, MIN_RATE_LIMIT
 from strix.interface.scan_setup import attach_workspace_mount, build_targets_info
@@ -227,6 +228,15 @@ Strix Cloud:
         "flags for ffuf, nuclei, httpx, katana, sqlmap, and scripts. Agents also check "
         "target health (429, 503, WAF blocks) and back off on their own. Advisory: "
         "agents follow it, the proxy does not enforce it.",
+    )
+
+    parser.add_argument(
+        "--report-language",
+        metavar="LANG",
+        help="Language for the report text the agents write: finding titles, descriptions, "
+        "impact, remediation and the executive summary (for example German, de, fr, pt-BR). "
+        "Code, payloads, requests, identifiers and severity values stay as they are. "
+        f"Default: English, or ${REPORT_LANGUAGE_ENV}.",
     )
 
     parser.add_argument(
@@ -454,6 +464,15 @@ Strix Cloud:
     if rate_limit is not None and not MIN_RATE_LIMIT <= rate_limit <= MAX_RATE_LIMIT:
         parser.error(f"--rate-limit must be between {MIN_RATE_LIMIT:g} and {MAX_RATE_LIMIT:g}")
 
+    language_source = "--report-language"
+    language = getattr(args, "report_language", None)
+    if language is None and os.environ.get(REPORT_LANGUAGE_ENV):
+        language_source, language = REPORT_LANGUAGE_ENV, os.environ[REPORT_LANGUAGE_ENV]
+    try:
+        args.report_language = normalize_report_language(language)
+    except ValueError as error:
+        parser.error(f"{language_source}: {error}")
+
     args.retest_path = None
     args.retest_source = None
     if getattr(args, "retest", None):
@@ -649,6 +668,12 @@ def load_resume_state(args: argparse.Namespace) -> None:
         state.get("rate_limit"), int | float
     ):
         args.rate_limit = float(state["rate_limit"])
+    # Keep the run's report language unless this resume names its own.
+    if getattr(args, "report_language", None) is None:
+        try:
+            args.report_language = normalize_report_language(state.get("report_language"))
+        except ValueError:
+            args.report_language = None
     # Re-test the same findings the run started with, unless this resume names its own.
     if not getattr(args, "retest_source", None) and state.get("retest_path"):
         try:

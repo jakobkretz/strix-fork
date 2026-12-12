@@ -20,6 +20,7 @@ from strix.config.models import (
     routes_through_litellm,
 )
 from strix.core.auth_profiles import render_auth_profiles_section
+from strix.core.report_language import normalize_report_language
 from strix.core.retest import render_retest_section
 from strix.core.sessions import scrub_images_from_items
 from strix.core.traffic import traffic_policy
@@ -230,6 +231,12 @@ def build_scope_context(scan_config: dict[str, Any]) -> dict[str, Any]:
     policy = traffic_policy(scan_config.get("rate_limit"))
     if policy is not None:
         context["traffic_policy"] = policy
+    try:
+        language = normalize_report_language(scan_config.get("report_language"))
+    except ValueError:
+        language = None
+    if language is not None:
+        context["report_language"] = language
     return context
 
 
