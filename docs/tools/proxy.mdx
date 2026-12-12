@@ -104,6 +104,50 @@ async def main():
 asyncio.run(main())
 ```
 
+## Multi-Identity Authorization Testing
+
+Agents also have a `diff_replay` tool that runs the IDOR/BOLA check above
+systematically. It needs no secrets in the prompt: an identity is `anonymous`
+or the id of any captured request made by that identity, and that request's
+cookies and auth headers are reused.
+
+For each captured request it:
+
+1. Replays the request twice as its owner. This gives a baseline and shows which fields change on their own, such as timestamps or CSRF tokens.
+2. Replays it once per identity.
+3. Compares the response content, not only the status code.
+
+| Verdict | Meaning |
+| ------- | ------- |
+| `other_identity_gets_owner_data` | Another user received the owner's data: likely IDOR/BOLA |
+| `same_data_without_login` | Same response without credentials: public by design, or missing authentication |
+| `scoped_to_caller` | Others got a successful but different response, usually their own data |
+| `enforced` | Every other identity was denied |
+| `public` / `inconclusive` | No credentials to swap / no clear signal |
+
+Each identity result has an `access` of `same_data`, `partial_overlap` (some of
+the owner's values appear), `different_data`, `denied`, `error` or
+`inconclusive`. A partial overlap is never read as "the caller's own data".
+
+Before using an identity, `diff_replay` replays that identity's own request. An
+identity whose session has expired is reported as unusable rather than read as
+"access denied". If that request is state-changing, it is replayed only with
+`include_unsafe_methods=true`; otherwise the identity is used unchecked, with a
+note.
+
+Only credential **headers** are swapped: cookies, `Authorization` and headers
+whose names mention auth, token, key, secret, session, JWT, bearer or CSRF.
+Credentials in the URL or body are not swapped. If any are found, the result
+carries a warning, because those replays may still act as the owner.
+
+Other limits and outputs:
+
+- Only GET, HEAD and OPTIONS requests are replayed by default.
+- With `include_unsafe_methods=true`, state-changing requests are replayed too. Each replay goes through the action check like a `repeat_request` and names the identity it acts as. At most 20 are sent per call.
+- A call sends at most 60 requests.
+- Results are kept in `authz_matrix.json` in the run directory.
+- Every candidate becomes a `needs_follow_up` coverage row, so an unconfirmed lead stays visible in the report.
+
 ## Human-in-the-Loop
 
 Strix exposes the Caido proxy to your host machine, so you can interact with it alongside the automated scan. When the sandbox starts, the Caido URL is displayed in the TUI sidebar — click it to copy, then open it in Caido Desktop.
