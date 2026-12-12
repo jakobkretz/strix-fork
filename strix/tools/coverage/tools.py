@@ -323,6 +323,11 @@ def _update_impl(
     }
 
 
+# Public names for tools that add coverage rows themselves (e.g. ``diff_replay``).
+caller_identity = _caller_identity
+record_coverage_entry = _record_impl
+
+
 def _list_impl(
     *, outcome: str | None, surface: str | None, caller_agent_id: str | None
 ) -> dict[str, Any]:

@@ -32,6 +32,7 @@ from strix.tools.agents_graph.tools import (
 )
 from strix.tools.attack_chains.tools import list_attack_chains, record_attack_chain
 from strix.tools.coverage.tools import list_coverage, record_coverage, update_coverage
+from strix.tools.diff_replay.tools import diff_replay
 from strix.tools.finish.tool import finish_scan
 from strix.tools.load_skill.tool import load_skill
 from strix.tools.mcp import (
@@ -701,6 +702,7 @@ _PROXY_TOOLS: tuple[Tool, ...] = (
     list_requests,
     view_request,
     repeat_request,
+    diff_replay,
     list_sitemap,
     view_sitemap_entry,
     scope_rules,
@@ -738,6 +740,7 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     list_requests,
     view_request,
     repeat_request,
+    diff_replay,
     list_sitemap,
     view_sitemap_entry,
     scope_rules,

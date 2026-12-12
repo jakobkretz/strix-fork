@@ -170,6 +170,13 @@ def _err(name: str, exc: Exception) -> str:
     )
 
 
+# Public names for other tool packages that drive Caido (e.g. ``diff_replay``).
+ctx_client = _ctx_client
+call_caido = _call
+no_client_error = _no_client
+tool_error = _err
+
+
 @function_tool(timeout=120)
 async def list_requests(
     ctx: RunContextWrapper,

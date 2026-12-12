@@ -265,6 +265,14 @@ def write_attack_chains(run_dir: Path, document: dict[str, Any]) -> None:
     )
 
 
+def write_authz_matrix(run_dir: Path, entries: list[dict[str, Any]]) -> None:
+    """Write ``authz_matrix.json``: diff_replay verdicts, one entry per request."""
+    atomic_write_text(
+        run_dir / "authz_matrix.json",
+        json.dumps(entries, ensure_ascii=False, indent=2, default=str),
+    )
+
+
 def write_vulnerabilities(
     run_dir: Path,
     vulnerability_reports: list[dict[str, Any]],

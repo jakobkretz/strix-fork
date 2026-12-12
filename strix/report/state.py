@@ -19,6 +19,7 @@ from strix.report.sarif import write_sarif
 from strix.report.writer import (
     read_run_record,
     write_attack_chains,
+    write_authz_matrix,
     write_compliance,
     write_executive_report,
     write_retest,
@@ -957,6 +958,15 @@ class ReportState:
                 write_attack_chains(run_dir, chains)
             except OSError as exc:
                 self._note_artifact_error("attack_chains.json", exc)
+
+        try:
+            from strix.tools.diff_replay.tools import get_authz_matrix
+
+            matrix = get_authz_matrix()
+            if matrix:
+                write_authz_matrix(run_dir, matrix)
+        except Exception as exc:  # noqa: BLE001 - logged by _note_artifact_error
+            self._note_artifact_error("authz_matrix.json", exc)
 
         compliance: dict[str, Any] | None = None
         if self.vulnerability_reports:
