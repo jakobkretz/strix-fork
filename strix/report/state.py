@@ -249,6 +249,11 @@ class ReportState:
 
         self._sarif_repo_ctx: dict[str, Any] | None = None
         self._sarif_repo_ctx_ready: bool = False
+        # Artifacts that failed on the latest save, by file name. Kept in
+        # run.json and shown at the end of the run, so a missing report file
+        # is never mistaken for a clean result.
+        self._artifact_errors: dict[str, str] = {}
+        self._last_noted_error: BaseException | None = None
 
         self.posthog_scan_ended_sent: bool = False
         self.scarf_scan_ended_sent: bool = False
@@ -285,6 +290,8 @@ class ReportState:
         data = read_run_record(run_dir)
         if data:
             self.run_record.update(data)
+            # Re-derived on every save; an old run's failures do not carry over.
+            self.run_record.pop("artifact_errors", None)
             if isinstance(data.get("start_time"), str):
                 self.start_time = data["start_time"]
             if isinstance(data.get("end_time"), str):
@@ -852,8 +859,8 @@ class ReportState:
                 vulnerability_reports=self.vulnerability_reports,
                 exit_reason=self.scan_ended_exit_reason,
             )
-        except Exception:
-            logger.exception("coverage document build failed (non-fatal)")
+        except Exception as exc:  # noqa: BLE001 - logged by _note_artifact_error
+            self._note_artifact_error("coverage.json", exc)
             return None
 
     def _retest_document(self) -> dict[str, Any] | None:
@@ -870,8 +877,8 @@ class ReportState:
             from strix.tools.retest.tools import get_retest_results
 
             return build_retest_document(retest, get_retest_results())
-        except Exception:
-            logger.exception("retest document build failed (non-fatal)")
+        except Exception as exc:  # noqa: BLE001 - logged by _note_artifact_error
+            self._note_artifact_error("retest.json", exc)
             return None
 
     def _attack_chain_document(self) -> dict[str, Any] | None:
@@ -884,20 +891,48 @@ class ReportState:
             if not chains:
                 return None
             return build_attack_chain_document(chains, self.vulnerability_reports)
-        except Exception:
-            logger.exception("attack chain document build failed (non-fatal)")
+        except Exception as exc:  # noqa: BLE001 - logged by _note_artifact_error
+            self._note_artifact_error("attack_chains.json", exc)
             return None
+
+    @property
+    def artifact_errors(self) -> dict[str, str]:
+        """Artifacts that failed on the latest save: file name -> error."""
+        return dict(self._artifact_errors)
+
+    def _note_artifact_error(self, name: str, exc: BaseException) -> None:
+        logger.exception("%s could not be written", name)
+        self._artifact_errors[name] = f"{type(exc).__name__}: {exc}"[:500]
+        self._last_noted_error = exc
+
+    def _record_artifact_errors(self) -> None:
+        if self._artifact_errors:
+            self.run_record["artifact_errors"] = dict(sorted(self._artifact_errors.items()))
+        else:
+            self.run_record.pop("artifact_errors", None)
 
     def _save_artifacts(self) -> None:
         """Write scan artifacts under ``run_dir``; a write failure is logged."""
         try:
             self._write_artifacts()
-        except (OSError, RuntimeError):
-            logger.exception("Failed to save scan data")
+        except (OSError, RuntimeError) as exc:
+            if exc is not self._last_noted_error:
+                # Nothing labelled it, so the run record itself failed; the
+                # error lives only in memory and in the end-of-run warning.
+                self._note_artifact_error("run.json", exc)
+                return
+            # An essential file failed before run.json was written: still try
+            # to record every error of this save there.
+            self._record_artifact_errors()
+            try:
+                write_run_record(self.get_run_dir(), self.run_record)
+            except OSError as record_exc:
+                self._note_artifact_error("run.json", record_exc)
 
     def _write_artifacts(self) -> None:
         """Write scan artifacts under ``run_dir``, raising when the index or
         run record cannot be written."""
+        self._artifact_errors = {}
         run_dir = self.get_run_dir()
         run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -905,22 +940,22 @@ class ReportState:
         if coverage is not None:
             try:
                 write_coverage(run_dir, coverage)
-            except OSError:
-                logger.exception("coverage.json write failed (non-fatal)")
+            except OSError as exc:
+                self._note_artifact_error("coverage.json", exc)
 
         retest = self._retest_document()
         if retest is not None:
             try:
                 write_retest(run_dir, retest)
-            except OSError:
-                logger.exception("retest.json write failed (non-fatal)")
+            except OSError as exc:
+                self._note_artifact_error("retest.json", exc)
 
         chains = self._attack_chain_document()
         if chains is not None:
             try:
                 write_attack_chains(run_dir, chains)
-            except OSError:
-                logger.exception("attack_chains.json write failed (non-fatal)")
+            except OSError as exc:
+                self._note_artifact_error("attack_chains.json", exc)
 
         compliance: dict[str, Any] | None = None
         if self.vulnerability_reports:
@@ -929,8 +964,8 @@ class ReportState:
 
                 compliance = build_compliance_document(self.vulnerability_reports)
                 write_compliance(run_dir, compliance)
-            except Exception:
-                logger.exception("compliance.json write failed (non-fatal)")
+            except Exception as exc:  # noqa: BLE001 - logged by _note_artifact_error
+                self._note_artifact_error("compliance.json", exc)
 
         if self.final_scan_result:
             report = self.final_scan_result
@@ -946,12 +981,21 @@ class ReportState:
                 from strix.core.retest import render_retest_markdown
 
                 report = f"{report.rstrip()}\n\n{render_retest_markdown(retest)}"
-            write_executive_report(run_dir, report)
+            try:
+                write_executive_report(run_dir, report)
+            except OSError as exc:
+                # Essential: label it, then raise so a delete can roll back.
+                self._note_artifact_error("penetration_test_report.md", exc)
+                raise
 
         # An index is written for an empty list too once a report was
         # deleted, or the CSV/JSON on disk would still list it.
         if self.vulnerability_reports or self._deleted_vulnerability_reports():
-            write_vulnerabilities(run_dir, self.vulnerability_reports, self._saved_vuln_ids)
+            try:
+                write_vulnerabilities(run_dir, self.vulnerability_reports, self._saved_vuln_ids)
+            except OSError as exc:
+                self._note_artifact_error("vulnerabilities", exc)
+                raise
 
         # SARIF 2.1.0 emitter for CI / ASPM integration. Always emit (even
         # empty) so a clean run overwrites a prior findings.sarif rather than
@@ -967,9 +1011,10 @@ class ReportState:
                 repository_context=self._sarif_repository_context(),
                 coverage=coverage,
             )
-        except Exception:
-            logger.exception("SARIF emit failed (non-fatal; CSV/MD unaffected)")
+        except Exception as exc:  # noqa: BLE001 - logged by _note_artifact_error
+            self._note_artifact_error("findings.sarif", exc)
 
+        self._record_artifact_errors()
         write_run_record(run_dir, self.run_record)
 
         # Rendered last, from the files just written, so it matches them.
@@ -978,8 +1023,14 @@ class ReportState:
                 from strix.report.html_report import write_html_report
 
                 write_html_report(run_dir)
-            except Exception:
-                logger.exception("report.html write failed (non-fatal)")
+            except Exception as exc:  # noqa: BLE001 - logged by _note_artifact_error
+                self._note_artifact_error("report.html", exc)
+                # run.json was written before the HTML; record this failure too.
+                self._record_artifact_errors()
+                try:
+                    write_run_record(run_dir, self.run_record)
+                except OSError as rewrite_exc:
+                    self._note_artifact_error("run.json", rewrite_exc)
 
         logger.info("Essential scan data saved to: %s", run_dir)
 

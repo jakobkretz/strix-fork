@@ -185,6 +185,19 @@ async def warm_up_llm() -> None:
         raise ModelConnectionError(raw_model, exc) from exc
 
 
+def _print_artifact_errors(console: Console, errors: dict[str, str]) -> None:
+    """Warn that some output files are missing or stale, so the run is not read as complete."""
+    console.print(
+        f"[bold #eab308]Warning:[/] {len(errors)} output file(s) could not be written; "
+        "they may be missing or out of date:",
+        highlight=False,
+    )
+    for name, error in sorted(errors.items()):
+        console.print(f"  {name}: {error}", markup=False, highlight=False)
+    console.print("Details are in run.json under artifact_errors.", style="dim")
+    console.print()
+
+
 def display_completion_message(args: argparse.Namespace, results_path: Path) -> None:
     from strix.report.state import get_global_report_state
 
@@ -256,6 +269,8 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
     console.print("\n")
     console.print(panel)
     console.print()
+    if report_state and report_state.artifact_errors:
+        _print_artifact_errors(console, report_state.artifact_errors)
     console.print(
         "[#60a5fa]strix.ai[/]  [dim]·[/]  "
         "[#60a5fa]docs.strix.ai[/]  [dim]·[/]  "

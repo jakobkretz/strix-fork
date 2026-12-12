@@ -252,3 +252,5 @@ CVSS 4.0 rating.
 | 0 | Scan completed successfully (interactive mode always exits `0`; in headless mode, `0` means no vulnerabilities were found, or with `--fail-on`, none at or above the threshold; lower findings are still in the report) |
 | 1 | A fatal error occurred before or during the scan (e.g. missing environment variables, Docker unavailable, invalid config file, diff-scope resolution failure, or an unhandled error) |
 | 2 | Vulnerabilities found (headless mode only; with `--fail-on`, at least one finding at or above that severity) |
+
+The exit code reflects the findings, not the report files. If a report file such as `report.html` or `findings.sarif` cannot be written (for example, the disk is full), the scan still finishes. The run ends with a warning that lists each file, and `run.json` records the files under `artifact_errors`, as a file name mapped to its error. Check this field in CI before treating the output as complete. The field is absent when every file was written.
